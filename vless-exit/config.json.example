@@ -44,8 +44,8 @@
       "streamSettings": {
         "network": "xhttp",
         "sockopt": {
-          "_comment": "The CDNs send X-Forwarded-For; trust it when the CDN's own header is present (silences a per-request warning).",
-          "trustedXForwardedFor": ["CF-Connecting-IP", "X-Amz-Cf-Id"]
+          "_comment": "Cloudflare sends X-Forwarded-For; trust it when its own header is present (silences a per-request warning).",
+          "trustedXForwardedFor": ["CF-Connecting-IP"]
         },
         "security": "tls",
         "tlsSettings": {

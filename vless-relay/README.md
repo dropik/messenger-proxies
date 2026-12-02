@@ -49,38 +49,26 @@ client ──REALITY/xhttp (SNI = WHITELISTED_SNI)──▶ relay :443
   printf 'net.core.default_qdisc = fq\nnet.ipv4.tcp_congestion_control = bbr\nnet.ipv4.tcp_slow_start_after_idle = 0\n' > /etc/sysctl.d/90-vpn-tcp.conf
   sysctl --system && tc qdisc replace dev eth0 root fq
   ```
-- **From this datacenter, uploads to every foreign CDN except Cloudflare are throttled**
-  (~0.2 MB/s to CloudFront and Gcore; downloads from them run at full speed). So
-  Cloudflare carries all uploads, and other CDNs only ever carry download data.
-- **Split connections (`yt-split-*`)** use xhttp's `downloadSettings`: the upload half
-  goes via Cloudflare, the download half of the same session via CloudFront (both reach
-  the exit's xhttp inbound, which joins them). Tested: 21 MB/s down, 15 MB/s up, 32/32
-  fast page loads. This does **not** work through Gcore, which buffers xhttp download
-  streams (stalls after ~300 KB).
+- **Cloudflare is the only CDN.** From this datacenter, uploads to every other foreign CDN
+  are throttled (~0.2 MB/s to CloudFront, Gcore and Fastly), and long-lived tunnels to them
+  get cut: CloudFront connections freeze after ~22 request/response exchanges (since
+  2026-11-27), Fastly tunnel downloads stall at 3–10 MB, and TLS to Gcore's edge is blocked.
+  CloudFront carried the download half of some YouTube connections (`yt-split-*`, via xhttp
+  `downloadSettings`) and a WebSocket fallback (`exit-cfws`) until 2026-12-03, when both were
+  removed: health checks passed while real connections froze, so the balancers kept sending
+  traffic there on bad Cloudflare evenings.
 - **Routing:**
-  - YouTube (sniffed by domain, `geosite:youtube`) goes over the pure-Cloudflare `yt-cf-*`
-    outbounds (7 on the live relay). The split ones are out of the balancer since
-    2026-11-28: from 2026-11-27 ~15:00 UTC, downloads over CloudFront stalled after the
-    headers or the first ~300 KB, on every split outbound and on `exit-cfws`, while tiny
-    requests (like the health check) mostly got through, so health checks kept them in.
-    They stay defined and health-checked; to bring them back, test them on a copy, then
-    widen the selector to `yt-`. With 7 Cloudflare clones and 3 split ones (~70/30), about
-    30% of YouTube's bytes went via CloudFront (Xray balancers have no weights).
-  - Everything else: Cloudflare (`exit-cdn` and `exit-cdn-2`, round-robin).
-  - Fallback for both: `exit-cfws` (CloudFront, WebSocket on the exit's `8444`, routed by a
-    path behavior in the same distribution). Gcore did this until 2026-11-18, when TLS to its
-    edge address was blocked from the relay's datacenter. Page loads
-    work, uploads are slow. The split outbounds depend on Cloudflare for uploads, so
-    they cannot be a fallback for it. Since 2026-11-27 its downloads stall too (see above),
-    so for now the fallback only half works.
-  - Tested on a copy: normal (28 Cloudflare / 12 split YouTube requests), CloudFront
-    broken (all YouTube via Cloudflare), Cloudflare broken (everything via Gcore), Gcore
-    broken (no change).
-- **Health checks:** `burstObservatory` pings every `exit-*` and `yt-*` outbound once a
+  - YouTube (sniffed by domain, `geosite:youtube`) goes over the `yt-cf-*` outbounds (7 on the
+    live relay, spread over both pinned IPs), so it doesn't share connections with the rest.
+  - Everything else: Cloudflare (`exit-cdn` and `exit-cdn-2`).
+  - Fallback (when every outbound in a balancer fails or answers in 1 s or more): the first
+    outbound of the same balancer (`yt-cf-1`, `exit-cdn`), so traffic stays on slow Cloudflare
+    rather than going nowhere. Without a `fallbackTag`, Xray would use the first outbound in
+    the config, which is `direct`.
+- **Health checks:** `burstObservatory` pings every `exit-*`, `yt-*` and `mon-*` outbound once a
   minute. The balancers use `leastLoad` with `maxRTT` 1 s and `expected` set to the number of
   outbounds they cover: dead outbounds and ones answering in 1 s or more are skipped, and the
-  rest are picked at random (so the YouTube ratio holds among healthy ones). If none qualify,
-  traffic goes to the fallback. Reason: on 2026-11-24, 20:00–24:00 MSK, single Cloudflare
+  rest are picked at random. If none qualify, traffic goes to the fallback. Reason: on 2026-11-24, 20:00–24:00 MSK, single Cloudflare
   routes from this datacenter stalled (health checks 1–5.5 s, recovering within 3 minutes
   typically, 15 at most) while `roundRobin` kept sending them a share of new connections.
   Tested on a copy with 1.5 s of delay added to one Cloudflare IP: its outbounds were skipped
@@ -93,8 +81,6 @@ client ──REALITY/xhttp (SNI = WHITELISTED_SNI)──▶ relay :443
   fast during the evening slowdowns that began around 2026-11-29 (20:40–23:40 MSK, RTT to
   Cloudflare up to ~450 ms). From here, some ranges land in Moscow (connect ~30 ms, against
   ~65–80 ms for the pinned IPs in Frankfurt/London).
-- With a single CDN, drop the extra outbounds, the observatory and the balancers, and
-  route to `exit-cdn` directly.
 - **Sniffing** (`routeOnly`) reads the domain from TLS/QUIC so phone clients in TUN
   mode, which send only IPs, still match the YouTube rule.
 - **The CDN hostname is pinned** to the zone's IPs (`.env`), so the relay never sends

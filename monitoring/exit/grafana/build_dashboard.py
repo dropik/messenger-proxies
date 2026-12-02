@@ -117,10 +117,11 @@ stat("Direct", 'min(probe_success{host="relay",group="direct",target="generate_2
 stat("Cloudflare", 'max(xray_observatory_alive{host="relay",tag=~"exit-cdn.*"})', 6, 3,
      mappings=updown_mappings(), desc="Relay health check through Cloudflare, the main path (UP if either "
      "of the zone's two addresses works).")
-stat("Fallback", 'xray_observatory_alive{host="relay",tag="exit-cfws"}', 9, 3,
-     mappings=updown_mappings(), desc="CloudFront WebSocket fallback; takes over if Cloudflare fails.")
-stat("Split", 'min(xray_observatory_alive{host="relay",tag=~"yt-split-.*"})', 12, 3,
-     mappings=updown_mappings(), desc="CloudFront split: YouTube download legs via CloudFront (uploads via Cloudflare).")
+stat("RTT to Cloudflare", 'max(tcp_peer_rtt_median_ms{host="relay",name=~"cloudflare-.*"})', 9, 6, unit="ms",
+     decimals=0, desc="Median round trip of the relay's busy connections to Cloudflare (worse of the two "
+     "pinned IPs). Normally ~70 ms; on the slow evenings since 2026-11-29 it reached 400-480 ms.",
+     thresholds={"mode": "absolute", "steps": [{"color": GOOD, "value": None},
+                                               {"color": WARN, "value": 150}, {"color": CRIT, "value": 250}]})
 stat("Data age", 'time() - max(timestamp(up{host="relay",job="node"}))', 15, 3, unit="s",
      decimals=0, desc="Seconds since the relay's metrics last arrived at the exit through the tunnel.",
      thresholds={"mode": "absolute", "steps": [{"color": GOOD, "value": None},
@@ -137,16 +138,14 @@ nextrow(4)
 
 # ---------------------------------------------------------------- paths
 row("Paths (health checks from the relay, every minute)")
-state_timeline("Path health", 'xray_observatory_alive{host="relay",tag=~"exit-.*|yt-split-.*|mon-.*"}',
-               "{{tag}}", 0, 12, desc="exit-cdn = Cloudflare, exit-cfws = CloudFront WebSocket fallback, "
-               "yt-split-* = CloudFront download legs, mon-* = the monitoring push paths.")
+state_timeline("Path health", 'xray_observatory_alive{host="relay",tag=~"exit-.*|mon-.*"}',
+               "{{tag}}", 0, 12, desc="exit-cdn = Cloudflare via the first pinned IP, exit-cdn-2 via the "
+               "second, mon-* = the monitoring push paths (YouTube's yt-cf-* are in the response-time panel).")
 CF_TAGS = 'exit-cdn.*|yt-cf-.*'
 timeseries("Health check response time", [
     target(f'min(xray_observatory_delay_ms{{host="relay",tag=~"{CF_TAGS}"}} > 0)', "Cloudflare, fastest", ref="A"),
-    target(f'max(xray_observatory_delay_ms{{host="relay",tag=~"{CF_TAGS}"}})', "Cloudflare, slowest", ref="B"),
-    target('xray_observatory_delay_ms{host="relay",tag="exit-cfws"}', "CloudFront fallback", ref="C"),
-    target('xray_observatory_delay_ms{host="relay",tag="yt-split-1"}', "CloudFront split", ref="D")],
-    12, 12, unit="ms", names=["Cloudflare, fastest", "Cloudflare, slowest", "CloudFront fallback", "CloudFront split"],
+    target(f'max(xray_observatory_delay_ms{{host="relay",tag=~"{CF_TAGS}"}})', "Cloudflare, slowest", ref="B")],
+    12, 12, unit="ms", names=["Cloudflare, fastest", "Cloudflare, slowest"],
     desc="Every Cloudflare outbound has its own connections. A gap between fastest and slowest means "
          "single connections are stalling while others work.")
 nextrow(8)
@@ -174,7 +173,7 @@ timeseries("Stuck connections", [
     target('tcp_peer_backoff_conns', "{{name}}: backoff", ref="B")],
     0, 8, names=[f"{p}: {k}" for k in ("unacked 2+ s", "backoff") for p in PEERS],
     desc="cloudflare-1/2: the relay's connections to each of the zone's addresses. from-cdns: the "
-         "exit's connections from Cloudflare and CloudFront. Stuck = sent data unacknowledged for 2+ s.")
+         "exit's connections from Cloudflare. Stuck = sent data unacknowledged for 2+ s.")
 timeseries("Loss signals per minute", [
     target('60 * rate(tcp_peer_retrans_segments_total[5m])', "{{name}}: retransmits", ref="A"),
     target('60 * rate(tcp_peer_rcv_ooo_packets_total[5m])', "{{name}}: out of order in", ref="B")],
@@ -219,8 +218,7 @@ nextrow(8)
 
 # ---------------------------------------------------------------- traffic
 row("Traffic through the relay")
-PATHS = [("Cloudflare", CF_TAGS), ("CloudFront split", 'yt-split-.*'),
-         ("CloudFront fallback", 'exit-cfws'), ("Direct (from Russia)", 'direct')]
+PATHS = [("Cloudflare", CF_TAGS), ("Direct (from Russia)", 'direct')]
 for i, (direction, title) in enumerate((("downlink", "Download to users, by path"),
                                         ("uplink", "Upload from users, by path"))):
     timeseries(title, [
@@ -282,19 +280,15 @@ stat("Disk used: exit", '100 * (1 - node_filesystem_avail_bytes{host="exit",moun
      'node_filesystem_size_bytes{host="exit",mountpoint="/"})', 4, 4, unit="percent", decimals=0,
      thresholds={"mode": "absolute", "steps": [{"color": GOOD, "value": None}, {"color": WARN, "value": 75},
                                                {"color": CRIT, "value": 85}]})
-stat("Let's Encrypt cert", '(cert_not_after_seconds{name="letsencrypt"} - time()) / 86400', 8, 4, unit="suffix: days",
-     decimals=0, desc="Days until the origin certificate CloudFront checks expires (renewed daily).",
-     thresholds={"mode": "absolute", "steps": [{"color": CRIT, "value": None}, {"color": WARN, "value": 14},
-                                               {"color": GOOD, "value": 30}]})
-stat("Cloudflare origin cert", '(cert_not_after_seconds{name="cloudflare_origin"} - time()) / 86400', 12, 4,
+stat("Cloudflare origin cert", '(cert_not_after_seconds{name="cloudflare_origin"} - time()) / 86400', 8, 4,
      unit="suffix: days", decimals=0,
      thresholds={"mode": "absolute", "steps": [{"color": CRIT, "value": None}, {"color": WARN, "value": 14},
                                                {"color": GOOD, "value": 30}]})
-stat("CDN ranges age", '(time() - file_mtime_seconds{name="cdn_ranges"}) / 86400', 16, 4, unit="suffix: days",
+stat("CDN ranges age", '(time() - file_mtime_seconds{name="cdn_ranges"}) / 86400', 12, 4, unit="suffix: days",
      decimals=0, desc="Days since the exit firewall's CDN address list was refreshed (update-ranges.sh).",
      thresholds={"mode": "absolute", "steps": [{"color": GOOD, "value": None}, {"color": WARN, "value": 30},
                                                {"color": CRIT, "value": 35}]})
-stat("Monitoring push path", 'max(xray_observatory_alive{host="relay",tag=~"mon-.*"})', 20, 4,
+stat("Monitoring push path", 'max(xray_observatory_alive{host="relay",tag=~"mon-.*"})', 16, 8,
      mappings=updown_mappings(), desc="At least one path for the relay's metrics is up.")
 nextrow(4)
 

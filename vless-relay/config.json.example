@@ -109,32 +109,6 @@
       }
     },
     {
-      "tag": "exit-cfws",
-      "protocol": "vless",
-      "settings": {
-        "vnext": [
-          {
-            "address": "CLOUDFRONT_HOSTNAME",
-            "port": 443,
-            "users": [{ "id": "RELAY_UUID", "encryption": "none" }]
-          }
-        ]
-      },
-      "streamSettings": {
-        "network": "ws",
-        "security": "tls",
-        "tlsSettings": {
-          "serverName": "CLOUDFRONT_HOSTNAME",
-          "fingerprint": "chrome",
-          "alpn": ["http/1.1"]
-        },
-        "wsSettings": {
-          "path": "/WS_PATH",
-          "host": "CLOUDFRONT_HOSTNAME"
-        }
-      }
-    },
-    {
       "tag": "yt-cf-1",
       "protocol": "vless",
       "settings": {
@@ -191,46 +165,6 @@
       }
     },
     {
-      "tag": "yt-split-1",
-      "protocol": "vless",
-      "settings": {
-        "vnext": [
-          {
-            "address": "CDN_HOSTNAME",
-            "port": 443,
-            "users": [{ "id": "RELAY_UUID", "encryption": "none" }]
-          }
-        ]
-      },
-      "streamSettings": {
-        "network": "xhttp",
-        "security": "tls",
-        "tlsSettings": {
-          "serverName": "CDN_HOSTNAME",
-          "fingerprint": "chrome",
-          "alpn": ["h2"]
-        },
-        "xhttpSettings": {
-          "path": "/XHTTP_PATH",
-          "host": "CDN_HOSTNAME",
-          "mode": "stream-up",
-          "xmux": { "maxConcurrency": "4-8", "hMaxRequestTimes": "200-400", "hMaxReusableSecs": "600-900" },
-          "downloadSettings": {
-            "address": "CLOUDFRONT_HOSTNAME",
-            "port": 443,
-            "network": "xhttp",
-            "security": "tls",
-            "tlsSettings": {
-              "serverName": "CLOUDFRONT_HOSTNAME",
-              "fingerprint": "chrome",
-              "alpn": ["h2"]
-            },
-            "xhttpSettings": { "path": "/XHTTP_PATH" }
-          }
-        }
-      }
-    },
-    {
       "tag": "block",
       "protocol": "blackhole"
     }
@@ -249,13 +183,13 @@
       {
         "tag": "youtube",
         "selector": ["yt-cf"],
-        "fallbackTag": "exit-cfws",
+        "fallbackTag": "yt-cf-1",
         "strategy": { "type": "leastLoad", "settings": { "expected": 2, "maxRTT": "1000ms" } }
       },
       {
         "tag": "rest",
         "selector": ["exit-cdn"],
-        "fallbackTag": "exit-cfws",
+        "fallbackTag": "exit-cdn",
         "strategy": { "type": "leastLoad", "settings": { "expected": 2, "maxRTT": "1000ms" } }
       }
     ],

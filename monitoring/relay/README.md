@@ -31,7 +31,7 @@ in `../PHASE1.md`. The labels are for dashboards only until real phones are chec
 ## Relay Xray changes (`xray-monitoring.py`, idempotent)
 
 - **Stats and metrics endpoint:** `0.0.0.0:11111` in the container, published on `127.0.0.1`.
-- **`monitor-in`:** an HTTP proxy inbound on `10809`, published on `127.0.0.1`. It goes out via `mon-cdn` (Cloudflare), with `mon-cfws` (CloudFront WebSocket) as fallback, as the exit's `monitor@cdn` user. The exit sends that user's requests for the host `victoriametrics` to VictoriaMetrics.
+- **`monitor-in`:** an HTTP proxy inbound on `10809`, published on `127.0.0.1`. It goes out via `mon-cdn` and `mon-cdn-2` (Cloudflare, one per pinned IP), as the exit's `monitor@cdn` user. The exit sends that user's requests for the host `victoriametrics` to VictoriaMetrics.
 - **Probe users:** `probe@relay` (routed like forward) and `probe-direct@relay` (routed like direct). They aren't in the subscriptions.
 - **TCP keepalive on client connections:** 60 s idle, 20 s interval, 120 s user timeout. A vanished client is closed in about 2 minutes instead of never.
 - **Private destinations blocked for client traffic:** a second layer on top of freedom's default policy.

@@ -1,7 +1,7 @@
 # VLESS exit (behind a CDN)
 
 Foreign exit server for the [relay](../vless-relay/README.md). It accepts VLESS over
-**xhttp + TLS 1.3** on port `8443`, and only from the CDN. Its IP never has to be
+**xhttp + TLS 1.3** on port `8443`, and only from Cloudflare. Its IP never has to be
 reachable from Russia, so an IP block there does not matter.
 
 ```
@@ -55,115 +55,47 @@ sudo systemctl daemon-reload && sudo systemctl enable --now cdn-only-firewall
 From any non-CDN host, `https://EXIT_IP:8443/` must now time out, while
 `https://CDN_HOSTNAME/` still reaches Xray (404).
 
-With a second CDN, let `update-ranges.sh` build the list from both sources (Cloudflare's
-published list and AWS's `CLOUDFRONT_ORIGIN_FACING` ranges) and reapply the firewall.
-It refuses to replace the file if either download comes back empty. Re-run it when
-either CDN announces new ranges:
+`firewall/update-ranges.sh` refreshes the list from Cloudflare's published ranges and
+reapplies the firewall; it refuses to replace the file if the download comes back empty.
+Re-run it when Cloudflare announces new ranges:
 
 ```bash
 sudo sh firewall/update-ranges.sh
 ```
 
-## 4. Second CDN: origin certificate (for CloudFront)
-
-CloudFront needs the origin to be a **hostname** with a **publicly trusted**
-certificate (it does not trust the Cloudflare Origin CA). Use a free dynDNS name
-(for example DuckDNS) pointing at the exit, so the exit's IP is never tied to your
-Cloudflare domain. Xray serves both certificates on `8443` and picks one by SNI.
-
-```bash
-mkdir -p acme && chmod 700 acme
-cp acme/acme.env.example acme/acme.env            # set ACME_DOMAIN to the dynDNS name
-read -rsp "DuckDNS token: " T && printf 'DuckDNS_Token=%s\n' "$T" > acme/duckdns.env \
-  && chmod 600 acme/duckdns.env && unset T
-sh acme/renew.sh                                   # issues via DNS-01, installs certs/origin-*.pem
-```
-
-Add the second certificate to the `cdn-in` inbound's `tlsSettings.certificates`:
-
-```json
-{ "certificateFile": "/etc/xray/certs/origin-fullchain.pem", "keyFile": "/etc/xray/certs/origin-key.pem" }
-```
-
-Daily renewal (restarts Xray only when the certificate actually changed):
-
-```bash
-sudo install -m 644 acme/acme-renew.service acme/acme-renew.timer /etc/systemd/system/
-sudo systemctl daemon-reload && sudo systemctl enable --now acme-renew.timer
-```
-
-The DuckDNS token can edit every name in that DuckDNS account, so keep the account for
-this only. It lives on the exit, which is fine: whoever controls the exit already
-controls the traffic.
-
-## 5. Second CDN: CloudFront (download legs and WebSocket fallback)
-
-From the relay's datacenter, uploads to every foreign CDN except Cloudflare are
-throttled (~0.2 MB/s), while downloads from them run at full speed. So:
-
-- **CloudFront** points at the xhttp inbound (`8443`) and carries only the **download
-  half** of split connections (the relay's `yt-split-*` outbounds upload via
-  Cloudflare). CloudFront withholds an *idle* xhttp download stream, but streams it
-  fine once data flows: 21 MB/s, 32/32 page loads in testing.
-- **The fallback when Cloudflare fails is WebSocket through the same CloudFront
-  distribution:** a second origin (the same dynDNS name, port `8444`) and a behavior whose
-  path pattern is the WebSocket path. The inbound on `8444` is published in
-  `docker-compose.yml` and covered by the firewall via `PORTS="8443 8444"`. Measured from the
-  relay: about 3 MB/s down, 2 MB/s up.
-  Gcore carried it until 2026-11-18, when TLS to its edge address was blocked from the
-  relay's datacenter. Gcore also buffers xhttp download streams (stalls after ~300 KB), so it
-  could only ever carry WebSocket.
-
-```json
-{
-  "tag": "cdn-ws", "port": 8444, "protocol": "vless",
-  "settings": { "clients": [{ "id": "RELAY_UUID", "email": "relay@cdn" }], "decryption": "none" },
-  "streamSettings": {
-    "network": "ws", "security": "tls",
-    "tlsSettings": { "minVersion": "1.3", "alpn": ["http/1.1"],
-      "certificates": [{ "certificateFile": "/etc/xray/certs/origin-fullchain.pem",
-                         "keyFile": "/etc/xray/certs/origin-key.pem" }] },
-    "wsSettings": { "path": "/WS_PATH" },
-    "sockopt": { "trustedXForwardedFor": ["CF-Connecting-IP", "X-Amz-Cf-Id"] }
-  }
-}
-```
-
-`trustedXForwardedFor` (on both inbounds): the CDNs add `X-Forwarded-For` to every request,
-and without this Xray logs a warning per request (about 100,000 a day here). Xray trusts the
-header only when the CDN's own header is present. No rule on the exit uses the source address,
-and the firewall admits only CDN ranges, so trusting it changes nothing else.
-
-CloudFront distribution:
-
-| Setting | Value |
-|---|---|
-| Origin domain | the dynDNS name (`ACME_DOMAIN`), HTTPS only, port **8443** |
-| Origin response / keep-alive timeout | 60 s |
-| Viewer protocol | HTTPS only; HTTP/2 and HTTP/3 on |
-| Allowed methods | all |
-| Cache policy | CachingDisabled |
-| Origin request policy | **AllViewerExceptHostHeader** (forwarding Host breaks origin TLS: 502) |
-| Compression, WAF, logging | off |
-| Second origin (WebSocket fallback) | the same dynDNS name, HTTPS only, port **8444**, same timeouts, **origin path empty** |
-| Behavior for the fallback | path pattern = `/WS_PATH`, that origin, GET/HEAD, CachingDisabled, AllViewerExceptHostHeader, no compression |
-
-Gcore (removed): it was the WebSocket fallback until TLS to its edge was blocked from the
-relay's datacenter on 2026-11-18. `update-ranges.sh` can still add its ~1,300 ranges with
-`CDNS="cloudflare cloudfront gcore"`.
-
-Fastly (tried 2026-11-28, dropped): as a replacement for CloudFront, it carried page loads and
-uploads (1–2.7 MB/s in packet-up mode), but from the relay large tunnel downloads stalled
-partway about two times in three (somewhere between 3 and 10 MB, never recovering). From Italy
-the same setup was clean, and plain large PyPI downloads from the relay were too, so the
-relay's network degrades tunnel streams on Fastly specifically. Its origin connections also
-need TLS 1.3 enabled explicitly (the default maximum is TLS 1.2, which the exit refuses).
-
 The firewall checks only new connections, so a list change doesn't touch established ones.
-Origin changes in CloudFront can take several minutes to reach all edges. Until then,
-requests may hit the old port; the exit answers 404 for paths it doesn't serve.
 
-## 6. Host hardening
+`trustedXForwardedFor: ["CF-Connecting-IP"]` on the inbound: Cloudflare adds
+`X-Forwarded-For` to every request, and without this Xray logs a warning per request (about
+100,000 a day here). Xray trusts the header only when Cloudflare's own header is present. No
+rule on the exit uses the source address, and the firewall admits only Cloudflare, so trusting
+it changes nothing else.
+
+## 4. Other CDNs (tried, removed)
+
+From the relay's datacenter, every foreign CDN except Cloudflare throttles plain uploads
+(~0.2 MB/s), and long-lived tunnels to them get cut, so Cloudflare is the only CDN now.
+
+- **CloudFront** (2026-11-12 to 2026-12-03): origin was a dynDNS name pointing at the exit
+  with a Let's Encrypt certificate (CloudFront does not trust the Cloudflare Origin CA). It
+  carried the download half of split YouTube connections (xhttp `downloadSettings`, uploads
+  via Cloudflare; 21 MB/s in testing) and a WebSocket fallback on port `8444`. From
+  2026-11-27 every connection from the relay's network to CloudFront froze after ~22
+  request/response exchanges, while health-check pings still passed, so the balancers kept
+  sending traffic into it on bad Cloudflare evenings. Removed with its port, firewall ranges,
+  certificate renewal and dynDNS name.
+- **Gcore** (until 2026-11-18): WebSocket fallback until TLS to its edge address was blocked
+  from the relay's datacenter. It also buffers xhttp download streams (stalls after ~300 KB).
+- **Fastly** (tried 2026-11-28): page loads and uploads (1–2.7 MB/s in packet-up mode) worked,
+  but from the relay large tunnel downloads stalled partway about two times in three
+  (between 3 and 10 MB, never recovering). From Italy the same setup was clean, and plain large
+  downloads from the relay were too. Its origin connections also need TLS 1.3 enabled
+  explicitly (the default maximum is TLS 1.2, which the exit refuses).
+
+Test any new path from the relay with repeated multi-MB tunnel downloads and many exchanges on
+one connection, not just page loads or health checks.
+
+## 5. Host hardening
 
 Same on the relay. Keys only for SSH: the drop-in sorts first because sshd keeps the
 first value it reads, ahead of any provider files that enable passwords. Check that a key
@@ -199,4 +131,4 @@ printf 'APT::Periodic::Update-Package-Lists "1";\nAPT::Periodic::Unattended-Upgr
   blocked by name, add a new domain + origin certificate (Xray picks a certificate by
   SNI from the `certificates` list) and switch the relay.
 - Cloudflare Free is meant for websites; heavy video through it is a terms-of-service
-  grey area. Watch Analytics, and keep a second CDN path as a fallback.
+  grey area. Watch Analytics. There is no second CDN path (see section 4).

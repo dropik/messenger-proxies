@@ -1,12 +1,11 @@
 #!/bin/sh
 # Refresh the CDN address ranges allowed to reach the exit ports, then reapply the
-# firewall. Sources: Cloudflare's published list, AWS ip-ranges.json (service
-# CLOUDFRONT_ORIGIN_FACING) and, optionally, Gcore's public CDN address lists (no longer
-# used by default; add "gcore" to CDNS to include them). Run as root; re-run when a CDN
-# announces new ranges. CDNS selects which ones to include.
+# firewall. Sources: Cloudflare's published list (the only CDN in use) and, if added to
+# CDNS, AWS ip-ranges.json (CloudFront's origin-facing ranges) or Gcore's public lists, both
+# used earlier and since removed. Run as root; re-run when Cloudflare announces new ranges.
 set -e
 OUT="${RANGES:-/etc/cdn-only-firewall/ips-v4}"
-CDNS="${CDNS:-cloudflare cloudfront}"
+CDNS="${CDNS:-cloudflare}"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 

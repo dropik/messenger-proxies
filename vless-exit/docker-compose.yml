@@ -10,9 +10,8 @@ services:
     restart: unless-stopped
     logging: *logging
     ports:
-      # Reached only through the CDNs; firewall/ restricts both ports to CDN ranges.
-      - "8443:8443/tcp"   # Cloudflare and CloudFront (xhttp)
-      - "8444:8444/tcp"   # CloudFront WebSocket fallback (second origin + path behavior)
+      # Reached only through Cloudflare; firewall/ restricts it to Cloudflare's ranges.
+      - "8443:8443/tcp"
     volumes:
       - ./config.json:/etc/xray/config.json:ro
       - ./certs:/etc/xray/certs:ro

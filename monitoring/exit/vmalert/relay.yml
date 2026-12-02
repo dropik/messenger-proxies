@@ -63,13 +63,7 @@ groups:
         expr: max(xray_observatory_alive{host="relay", tag=~"exit-.*"}) == 0
         for: 2m
         labels: { severity: critical }
-        annotations: { summary: "Relay: Cloudflare and the CloudFront fallback both failing health checks" }
-
-      - alert: CloudflarePathDown
-        expr: max(xray_observatory_alive{host="relay", tag=~"exit-cdn.*"}) == 0
-        for: 5m
-        labels: { severity: warning }
-        annotations: { summary: "Relay: Cloudflare path down for 5+ minutes, users are on the fallback" }
+        annotations: { summary: "Relay: every Cloudflare path failing health checks (no other CDN to fall back to)" }
 
       # exit-cdn dials the zone's first IP, exit-cdn-2 the second; the balancer uses whichever works.
       - alert: CloudflareAddressDown
@@ -84,18 +78,6 @@ groups:
         for: 10m
         labels: { severity: warning }
         annotations: { summary: "Relay: connections to Cloudflare keep getting stuck (10+ minutes)" }
-
-      - alert: FallbackPathDown
-        expr: xray_observatory_alive{host="relay", tag="exit-cfws"} == 0
-        for: 15m
-        labels: { severity: warning }
-        annotations: { summary: "Relay: CloudFront WebSocket fallback failing for 15+ minutes (no failover if Cloudflare goes)" }
-
-      - alert: SplitPathDown
-        expr: max(xray_observatory_alive{host="relay", tag=~"yt-split-.*"}) == 0
-        for: 15m
-        labels: { severity: warning }
-        annotations: { summary: "Relay: CloudFront download legs failing for 15+ minutes (YouTube all on Cloudflare)" }
 
       # The classifier's labels are shown on dashboards only (see PHASE1.md) until checked
       # against real phones; only its own health alerts.

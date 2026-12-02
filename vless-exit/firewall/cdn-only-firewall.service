@@ -5,7 +5,7 @@ Requires=docker.service
 
 [Service]
 Type=oneshot
-Environment="PORTS=8443 8444"
+Environment="PORTS=8443"
 ExecStart=/usr/local/sbin/cdn-only-firewall
 RemainAfterExit=yes
 

@@ -328,16 +328,16 @@
   },
   {
    "type": "stat",
-   "title": "Fallback",
+   "title": "RTT to Cloudflare",
    "id": 5,
-   "description": "CloudFront WebSocket fallback; takes over if Cloudflare fails.",
+   "description": "Median round trip of the relay's busy connections to Cloudflare (worse of the two pinned IPs). Normally ~70 ms; on the slow evenings since 2026-11-29 it reached 400-480 ms.",
    "datasource": {
     "type": "prometheus",
     "uid": "vm"
    },
    "gridPos": {
     "h": 4,
-    "w": 3,
+    "w": 6,
     "x": 9,
     "y": 1
    },
@@ -347,7 +347,7 @@
       "type": "prometheus",
       "uid": "vm"
      },
-     "expr": "xray_observatory_alive{host=\"relay\",tag=\"exit-cfws\"}",
+     "expr": "max(tcp_peer_rtt_median_ms{host=\"relay\",name=~\"cloudflare-.*\"})",
      "legendFormat": "",
      "refId": "A",
      "instant": true,
@@ -372,34 +372,8 @@
    },
    "fieldConfig": {
     "defaults": {
-     "unit": "none",
-     "mappings": [
-      {
-       "type": "value",
-       "options": {
-        "1": {
-         "text": "UP",
-         "color": "#0ca30c",
-         "index": 0
-        },
-        "0": {
-         "text": "DOWN",
-         "color": "#d03b3b",
-         "index": 1
-        }
-       }
-      },
-      {
-       "type": "special",
-       "options": {
-        "match": "null",
-        "result": {
-         "text": "NO DATA",
-         "color": "#fab219"
-        }
-       }
-      }
-     ],
+     "unit": "ms",
+     "mappings": [],
      "color": {
       "mode": "thresholds"
      },
@@ -407,101 +381,20 @@
       "mode": "absolute",
       "steps": [
        {
-        "color": "text",
+        "color": "#0ca30c",
         "value": null
-       }
-      ]
-     }
-    },
-    "overrides": []
-   }
-  },
-  {
-   "type": "stat",
-   "title": "Split",
-   "id": 6,
-   "description": "CloudFront split: YouTube download legs via CloudFront (uploads via Cloudflare).",
-   "datasource": {
-    "type": "prometheus",
-    "uid": "vm"
-   },
-   "gridPos": {
-    "h": 4,
-    "w": 3,
-    "x": 12,
-    "y": 1
-   },
-   "targets": [
-    {
-     "datasource": {
-      "type": "prometheus",
-      "uid": "vm"
-     },
-     "expr": "min(xray_observatory_alive{host=\"relay\",tag=~\"yt-split-.*\"})",
-     "legendFormat": "",
-     "refId": "A",
-     "instant": true,
-     "range": false,
-     "format": "time_series"
-    }
-   ],
-   "options": {
-    "reduceOptions": {
-     "calcs": [
-      "lastNotNull"
-     ],
-     "fields": "",
-     "values": false
-    },
-    "colorMode": "background",
-    "graphMode": "none",
-    "textMode": "value",
-    "justifyMode": "center",
-    "orientation": "auto",
-    "wideLayout": true
-   },
-   "fieldConfig": {
-    "defaults": {
-     "unit": "none",
-     "mappings": [
-      {
-       "type": "value",
-       "options": {
-        "1": {
-         "text": "UP",
-         "color": "#0ca30c",
-         "index": 0
-        },
-        "0": {
-         "text": "DOWN",
-         "color": "#d03b3b",
-         "index": 1
-        }
-       }
-      },
-      {
-       "type": "special",
-       "options": {
-        "match": "null",
-        "result": {
-         "text": "NO DATA",
-         "color": "#fab219"
-        }
-       }
-      }
-     ],
-     "color": {
-      "mode": "thresholds"
-     },
-     "thresholds": {
-      "mode": "absolute",
-      "steps": [
+       },
        {
-        "color": "text",
-        "value": null
+        "color": "#fab219",
+        "value": 150
+       },
+       {
+        "color": "#d03b3b",
+        "value": 250
        }
       ]
-     }
+     },
+     "decimals": 0
     },
     "overrides": []
    }
@@ -509,7 +402,7 @@
   {
    "type": "stat",
    "title": "Data age",
-   "id": 7,
+   "id": 6,
    "description": "Seconds since the relay's metrics last arrived at the exit through the tunnel.",
    "datasource": {
     "type": "prometheus",
@@ -582,7 +475,7 @@
   {
    "type": "stat",
    "title": "Speed",
-   "id": 8,
+   "id": 7,
    "description": "Probe download speed: 10 MB through forward, every 15 minutes, transfer phase only (connection setup excluded; see the probe row for both).",
    "datasource": {
     "type": "prometheus",
@@ -655,7 +548,7 @@
   {
    "type": "stat",
    "title": "Alerts",
-   "id": 9,
+   "id": 8,
    "description": "Alerts firing now (vmalert). Details in the table at the bottom.",
    "datasource": {
     "type": "prometheus",
@@ -723,7 +616,7 @@
   {
    "type": "row",
    "title": "Paths (health checks from the relay, every minute)",
-   "id": 10,
+   "id": 9,
    "collapsed": false,
    "gridPos": {
     "h": 1,
@@ -736,8 +629,8 @@
   {
    "type": "state-timeline",
    "title": "Path health",
-   "id": 11,
-   "description": "exit-cdn = Cloudflare, exit-cfws = CloudFront WebSocket fallback, yt-split-* = CloudFront download legs, mon-* = the monitoring push paths.",
+   "id": 10,
+   "description": "exit-cdn = Cloudflare via the first pinned IP, exit-cdn-2 via the second, mon-* = the monitoring push paths (YouTube's yt-cf-* are in the response-time panel).",
    "datasource": {
     "type": "prometheus",
     "uid": "vm"
@@ -754,7 +647,7 @@
       "type": "prometheus",
       "uid": "vm"
      },
-     "expr": "xray_observatory_alive{host=\"relay\",tag=~\"exit-.*|yt-split-.*|mon-.*\"}",
+     "expr": "xray_observatory_alive{host=\"relay\",tag=~\"exit-.*|mon-.*\"}",
      "legendFormat": "{{tag}}",
      "refId": "A",
      "instant": false,
@@ -830,7 +723,7 @@
   {
    "type": "timeseries",
    "title": "Health check response time",
-   "id": 12,
+   "id": 11,
    "description": "Every Cloudflare outbound has its own connections. A gap between fastest and slowest means single connections are stalling while others work.",
    "datasource": {
     "type": "prometheus",
@@ -863,30 +756,6 @@
      "expr": "max(xray_observatory_delay_ms{host=\"relay\",tag=~\"exit-cdn.*|yt-cf-.*\"})",
      "legendFormat": "Cloudflare, slowest",
      "refId": "B",
-     "instant": false,
-     "range": true,
-     "format": "time_series"
-    },
-    {
-     "datasource": {
-      "type": "prometheus",
-      "uid": "vm"
-     },
-     "expr": "xray_observatory_delay_ms{host=\"relay\",tag=\"exit-cfws\"}",
-     "legendFormat": "CloudFront fallback",
-     "refId": "C",
-     "instant": false,
-     "range": true,
-     "format": "time_series"
-    },
-    {
-     "datasource": {
-      "type": "prometheus",
-      "uid": "vm"
-     },
-     "expr": "xray_observatory_delay_ms{host=\"relay\",tag=\"yt-split-1\"}",
-     "legendFormat": "CloudFront split",
-     "refId": "D",
      "instant": false,
      "range": true,
      "format": "time_series"
@@ -955,36 +824,6 @@
         }
        }
       ]
-     },
-     {
-      "matcher": {
-       "id": "byName",
-       "options": "CloudFront fallback"
-      },
-      "properties": [
-       {
-        "id": "color",
-        "value": {
-         "mode": "fixed",
-         "fixedColor": "#199e70"
-        }
-       }
-      ]
-     },
-     {
-      "matcher": {
-       "id": "byName",
-       "options": "CloudFront split"
-      },
-      "properties": [
-       {
-        "id": "color",
-        "value": {
-         "mode": "fixed",
-         "fixedColor": "#c98500"
-        }
-       }
-      ]
      }
     ]
    }
@@ -992,7 +831,7 @@
   {
    "type": "row",
    "title": "Probe (a real client through the relay)",
-   "id": 13,
+   "id": 12,
    "collapsed": false,
    "gridPos": {
     "h": 1,
@@ -1005,7 +844,7 @@
   {
    "type": "state-timeline",
    "title": "Probe results",
-   "id": 14,
+   "id": 13,
    "description": "",
    "datasource": {
     "type": "prometheus",
@@ -1099,7 +938,7 @@
   {
    "type": "timeseries",
    "title": "Page fetch time (forward)",
-   "id": 15,
+   "id": 14,
    "description": "",
    "datasource": {
     "type": "prometheus",
@@ -1225,7 +1064,7 @@
   {
    "type": "timeseries",
    "title": "Download speed (forward, every 15 min)",
-   "id": 16,
+   "id": 15,
    "description": "10 MB through forward. The file is short, so connection setup (~0.3 s) weighs heavily on the setup-included figure.",
    "datasource": {
     "type": "prometheus",
@@ -1333,7 +1172,7 @@
   {
    "type": "row",
    "title": "TCP: relay → Cloudflare, exit ← CDNs (every 30 s)",
-   "id": 17,
+   "id": 16,
    "collapsed": false,
    "gridPos": {
     "h": 1,
@@ -1346,8 +1185,8 @@
   {
    "type": "timeseries",
    "title": "Stuck connections",
-   "id": 18,
-   "description": "cloudflare-1/2: the relay's connections to each of the zone's addresses. from-cdns: the exit's connections from Cloudflare and CloudFront. Stuck = sent data unacknowledged for 2+ s.",
+   "id": 17,
+   "description": "cloudflare-1/2: the relay's connections to each of the zone's addresses. from-cdns: the exit's connections from Cloudflare. Stuck = sent data unacknowledged for 2+ s.",
    "datasource": {
     "type": "prometheus",
     "uid": "vm"
@@ -1514,7 +1353,7 @@
   {
    "type": "timeseries",
    "title": "Loss signals per minute",
-   "id": 19,
+   "id": 18,
    "description": "Retransmits = loss on the way out; out of order in = loss on the way in. Loss on the relay's side and clean exit = the problem is between the relay and Cloudflare.",
    "datasource": {
     "type": "prometheus",
@@ -1682,7 +1521,7 @@
   {
    "type": "timeseries",
    "title": "RTT",
-   "id": 20,
+   "id": 19,
    "description": "Connections that carried data in the last minute only (an idle connection keeps its last RTT for hours).",
    "datasource": {
     "type": "prometheus",
@@ -1850,7 +1689,7 @@
   {
    "type": "timeseries",
    "title": "Cloudflare data centres reached from the relay (TCP connect)",
-   "id": 21,
+   "id": 20,
    "description": "Every minute the probe connects 3 times through each pinned IP. The relay's provider sends connections over different routes, so one IP reaches several data centres; a bad route shows up here as one data centre slowing down or appearing/disappearing.",
    "datasource": {
     "type": "prometheus",
@@ -1914,7 +1753,7 @@
   {
    "type": "timeseries",
    "title": "Which data centre answered (of 3 tries per IP)",
-   "id": 22,
+   "id": 21,
    "description": "Shifts here mean the provider changed routes to Cloudflare.",
    "datasource": {
     "type": "prometheus",
@@ -1979,7 +1818,7 @@
   {
    "type": "timeseries",
    "title": "Cloudflare ranges: download from the edge",
-   "id": 23,
+   "id": 22,
    "description": "Every 5 minutes the probe goes through one address from each of several Cloudflare ranges, plus the two pinned IPs (pinned-1/2). Cloudflare routes by name, so any of them could carry the tunnel. A range that stays fast while the pinned ones slow down is a candidate to switch to. Here: a ~1 MB file from Cloudflare's own cache (cdnjs), so only the relay ↔ edge leg.",
    "datasource": {
     "type": "prometheus",
@@ -2043,7 +1882,7 @@
   {
    "type": "timeseries",
    "title": "Cloudflare ranges: round trip to the exit",
-   "id": 24,
+   "id": 23,
    "description": "Every 5 minutes the probe goes through one address from each of several Cloudflare ranges, plus the two pinned IPs (pinned-1/2). Cloudflare routes by name, so any of them could carry the tunnel. A range that stays fast while the pinned ones slow down is a candidate to switch to. Here: request to first byte from the exit through that edge (relay → edge → exit and back).",
    "datasource": {
     "type": "prometheus",
@@ -2107,7 +1946,7 @@
   {
    "type": "timeseries",
    "title": "Cloudflare ranges: TCP connect",
-   "id": 25,
+   "id": 24,
    "description": "Every 5 minutes the probe goes through one address from each of several Cloudflare ranges, plus the two pinned IPs (pinned-1/2). Cloudflare routes by name, so any of them could carry the tunnel. A range that stays fast while the pinned ones slow down is a candidate to switch to.",
    "datasource": {
     "type": "prometheus",
@@ -2171,7 +2010,7 @@
   {
    "type": "row",
    "title": "Traffic through the relay",
-   "id": 26,
+   "id": 25,
    "collapsed": false,
    "gridPos": {
     "h": 1,
@@ -2184,7 +2023,7 @@
   {
    "type": "timeseries",
    "title": "Download to users, by path",
-   "id": 27,
+   "id": 26,
    "description": "Bytes per second per outbound group on the relay (5-minute average).",
    "datasource": {
     "type": "prometheus",
@@ -2214,33 +2053,9 @@
       "type": "prometheus",
       "uid": "vm"
      },
-     "expr": "sum(rate(xray_traffic_bytes_total{host=\"relay\",kind=\"outbound\",direction=\"downlink\",tag=~\"yt-split-.*\"}[5m]))",
-     "legendFormat": "CloudFront split",
-     "refId": "B",
-     "instant": false,
-     "range": true,
-     "format": "time_series"
-    },
-    {
-     "datasource": {
-      "type": "prometheus",
-      "uid": "vm"
-     },
-     "expr": "sum(rate(xray_traffic_bytes_total{host=\"relay\",kind=\"outbound\",direction=\"downlink\",tag=~\"exit-cfws\"}[5m]))",
-     "legendFormat": "CloudFront fallback",
-     "refId": "C",
-     "instant": false,
-     "range": true,
-     "format": "time_series"
-    },
-    {
-     "datasource": {
-      "type": "prometheus",
-      "uid": "vm"
-     },
      "expr": "sum(rate(xray_traffic_bytes_total{host=\"relay\",kind=\"outbound\",direction=\"downlink\",tag=~\"direct\"}[5m]))",
      "legendFormat": "Direct (from Russia)",
-     "refId": "D",
+     "refId": "B",
      "instant": false,
      "range": true,
      "format": "time_series"
@@ -2298,7 +2113,7 @@
      {
       "matcher": {
        "id": "byName",
-       "options": "CloudFront split"
+       "options": "Direct (from Russia)"
       },
       "properties": [
        {
@@ -2309,36 +2124,6 @@
         }
        }
       ]
-     },
-     {
-      "matcher": {
-       "id": "byName",
-       "options": "CloudFront fallback"
-      },
-      "properties": [
-       {
-        "id": "color",
-        "value": {
-         "mode": "fixed",
-         "fixedColor": "#199e70"
-        }
-       }
-      ]
-     },
-     {
-      "matcher": {
-       "id": "byName",
-       "options": "Direct (from Russia)"
-      },
-      "properties": [
-       {
-        "id": "color",
-        "value": {
-         "mode": "fixed",
-         "fixedColor": "#c98500"
-        }
-       }
-      ]
      }
     ]
    }
@@ -2346,7 +2131,7 @@
   {
    "type": "timeseries",
    "title": "Upload from users, by path",
-   "id": 28,
+   "id": 27,
    "description": "Bytes per second per outbound group on the relay (5-minute average).",
    "datasource": {
     "type": "prometheus",
@@ -2376,33 +2161,9 @@
       "type": "prometheus",
       "uid": "vm"
      },
-     "expr": "sum(rate(xray_traffic_bytes_total{host=\"relay\",kind=\"outbound\",direction=\"uplink\",tag=~\"yt-split-.*\"}[5m]))",
-     "legendFormat": "CloudFront split",
-     "refId": "B",
-     "instant": false,
-     "range": true,
-     "format": "time_series"
-    },
-    {
-     "datasource": {
-      "type": "prometheus",
-      "uid": "vm"
-     },
-     "expr": "sum(rate(xray_traffic_bytes_total{host=\"relay\",kind=\"outbound\",direction=\"uplink\",tag=~\"exit-cfws\"}[5m]))",
-     "legendFormat": "CloudFront fallback",
-     "refId": "C",
-     "instant": false,
-     "range": true,
-     "format": "time_series"
-    },
-    {
-     "datasource": {
-      "type": "prometheus",
-      "uid": "vm"
-     },
      "expr": "sum(rate(xray_traffic_bytes_total{host=\"relay\",kind=\"outbound\",direction=\"uplink\",tag=~\"direct\"}[5m]))",
      "legendFormat": "Direct (from Russia)",
-     "refId": "D",
+     "refId": "B",
      "instant": false,
      "range": true,
      "format": "time_series"
@@ -2460,7 +2221,7 @@
      {
       "matcher": {
        "id": "byName",
-       "options": "CloudFront split"
+       "options": "Direct (from Russia)"
       },
       "properties": [
        {
@@ -2471,36 +2232,6 @@
         }
        }
       ]
-     },
-     {
-      "matcher": {
-       "id": "byName",
-       "options": "CloudFront fallback"
-      },
-      "properties": [
-       {
-        "id": "color",
-        "value": {
-         "mode": "fixed",
-         "fixedColor": "#199e70"
-        }
-       }
-      ]
-     },
-     {
-      "matcher": {
-       "id": "byName",
-       "options": "Direct (from Russia)"
-      },
-      "properties": [
-       {
-        "id": "color",
-        "value": {
-         "mode": "fixed",
-         "fixedColor": "#c98500"
-        }
-       }
-      ]
      }
     ]
    }
@@ -2508,7 +2239,7 @@
   {
    "type": "row",
    "title": "Clients and disconnects",
-   "id": 29,
+   "id": 28,
    "collapsed": false,
    "gridPos": {
     "h": 1,
@@ -2521,7 +2252,7 @@
   {
    "type": "timeseries",
    "title": "Disconnects per hour, by how they ended",
-   "id": 30,
+   "id": 29,
    "description": "A disconnect = a client address with no connection for 10 s. client_closed: VPN off / app stopped. vanished: network gone (~2 min to detect). reset_active: app killed during traffic. stalled: path broke during traffic. Real clients only (session moved 20 KB or held a connection 2+ min) since 2026-11-22; before that, scanners dominate. Lab-checked on a Linux client only; see PHASE1.md.",
    "datasource": {
     "type": "prometheus",
@@ -2694,7 +2425,7 @@
   {
    "type": "timeseries",
    "title": "Connections on 443",
-   "id": 31,
+   "id": 30,
    "description": "All TCP connections on 443, scanners included.",
    "datasource": {
     "type": "prometheus",
@@ -2829,7 +2560,7 @@
   {
    "type": "timeseries",
    "title": "Scanners and probes per hour",
-   "id": 32,
+   "id": 31,
    "description": "Addresses that touched 443 without acting like a client (internet scanners, censorship probes): REALITY hands them to the decoy page.",
    "datasource": {
     "type": "prometheus",
@@ -2912,7 +2643,7 @@
   {
    "type": "stat",
    "title": "Clients connected",
-   "id": 33,
+   "id": 32,
    "description": "Distinct real client addresses with an open connection right now (probe and scanners excluded).",
    "datasource": {
     "type": "prometheus",
@@ -2976,7 +2707,7 @@
   {
    "type": "row",
    "title": "Servers",
-   "id": 34,
+   "id": 33,
    "collapsed": false,
    "gridPos": {
     "h": 1,
@@ -2989,7 +2720,7 @@
   {
    "type": "timeseries",
    "title": "CPU busy",
-   "id": 35,
+   "id": 34,
    "description": "",
    "datasource": {
     "type": "prometheus",
@@ -3085,7 +2816,7 @@
   {
    "type": "timeseries",
    "title": "Memory available",
-   "id": 36,
+   "id": 35,
    "description": "",
    "datasource": {
     "type": "prometheus",
@@ -3181,7 +2912,7 @@
   {
    "type": "timeseries",
    "title": "Xray memory (Go heap)",
-   "id": 37,
+   "id": 36,
    "description": "",
    "datasource": {
     "type": "prometheus",
@@ -3277,7 +3008,7 @@
   {
    "type": "timeseries",
    "title": "Errors per hour",
-   "id": 38,
+   "id": 37,
    "description": "No such domain (NXDOMAIN) is normal: apps looking up domains that don't exist. Only failed lookups (timeouts, server errors) alert.",
    "datasource": {
     "type": "prometheus",
@@ -3412,7 +3143,7 @@
   {
    "type": "stat",
    "title": "Disk used: relay",
-   "id": 39,
+   "id": 38,
    "description": "",
    "datasource": {
     "type": "prometheus",
@@ -3485,7 +3216,7 @@
   {
    "type": "stat",
    "title": "Disk used: exit",
-   "id": 40,
+   "id": 39,
    "description": "",
    "datasource": {
     "type": "prometheus",
@@ -3557,81 +3288,8 @@
   },
   {
    "type": "stat",
-   "title": "Let's Encrypt cert",
-   "id": 41,
-   "description": "Days until the origin certificate CloudFront checks expires (renewed daily).",
-   "datasource": {
-    "type": "prometheus",
-    "uid": "vm"
-   },
-   "gridPos": {
-    "h": 4,
-    "w": 4,
-    "x": 8,
-    "y": 75
-   },
-   "targets": [
-    {
-     "datasource": {
-      "type": "prometheus",
-      "uid": "vm"
-     },
-     "expr": "(cert_not_after_seconds{name=\"letsencrypt\"} - time()) / 86400",
-     "legendFormat": "",
-     "refId": "A",
-     "instant": true,
-     "range": false,
-     "format": "time_series"
-    }
-   ],
-   "options": {
-    "reduceOptions": {
-     "calcs": [
-      "lastNotNull"
-     ],
-     "fields": "",
-     "values": false
-    },
-    "colorMode": "background",
-    "graphMode": "none",
-    "textMode": "value",
-    "justifyMode": "center",
-    "orientation": "auto",
-    "wideLayout": true
-   },
-   "fieldConfig": {
-    "defaults": {
-     "unit": "suffix: days",
-     "mappings": [],
-     "color": {
-      "mode": "thresholds"
-     },
-     "thresholds": {
-      "mode": "absolute",
-      "steps": [
-       {
-        "color": "#d03b3b",
-        "value": null
-       },
-       {
-        "color": "#fab219",
-        "value": 14
-       },
-       {
-        "color": "#0ca30c",
-        "value": 30
-       }
-      ]
-     },
-     "decimals": 0
-    },
-    "overrides": []
-   }
-  },
-  {
-   "type": "stat",
    "title": "Cloudflare origin cert",
-   "id": 42,
+   "id": 40,
    "description": "",
    "datasource": {
     "type": "prometheus",
@@ -3640,7 +3298,7 @@
    "gridPos": {
     "h": 4,
     "w": 4,
-    "x": 12,
+    "x": 8,
     "y": 75
    },
    "targets": [
@@ -3704,7 +3362,7 @@
   {
    "type": "stat",
    "title": "CDN ranges age",
-   "id": 43,
+   "id": 41,
    "description": "Days since the exit firewall's CDN address list was refreshed (update-ranges.sh).",
    "datasource": {
     "type": "prometheus",
@@ -3713,7 +3371,7 @@
    "gridPos": {
     "h": 4,
     "w": 4,
-    "x": 16,
+    "x": 12,
     "y": 75
    },
    "targets": [
@@ -3777,7 +3435,7 @@
   {
    "type": "stat",
    "title": "Monitoring push path",
-   "id": 44,
+   "id": 42,
    "description": "At least one path for the relay's metrics is up.",
    "datasource": {
     "type": "prometheus",
@@ -3785,8 +3443,8 @@
    },
    "gridPos": {
     "h": 4,
-    "w": 4,
-    "x": 20,
+    "w": 8,
+    "x": 16,
     "y": 75
    },
    "targets": [
@@ -3867,7 +3525,7 @@
   {
    "type": "row",
    "title": "Alerts firing now",
-   "id": 45,
+   "id": 43,
    "collapsed": false,
    "gridPos": {
     "h": 1,
@@ -3880,7 +3538,7 @@
   {
    "type": "table",
    "title": "Firing alerts",
-   "id": 46,
+   "id": 44,
    "datasource": {
     "type": "prometheus",
     "uid": "vm"
