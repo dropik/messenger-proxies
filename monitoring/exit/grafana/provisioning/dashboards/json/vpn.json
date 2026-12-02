@@ -1977,22 +1977,214 @@
    "interval": "5m"
   },
   {
+   "type": "timeseries",
+   "title": "Cloudflare ranges: download from the edge",
+   "id": 23,
+   "description": "Every 5 minutes the probe goes through one address from each of several Cloudflare ranges, plus the two pinned IPs (pinned-1/2). Cloudflare routes by name, so any of them could carry the tunnel. A range that stays fast while the pinned ones slow down is a candidate to switch to. Here: a ~1 MB file from Cloudflare's own cache (cdnjs), so only the relay ↔ edge leg.",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "vm"
+   },
+   "gridPos": {
+    "h": 8,
+    "w": 8,
+    "x": 0,
+    "y": 40
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "vm"
+     },
+     "expr": "cloudflare_range_download_bytes_per_second * on(range) group_left(colo) cloudflare_range_colo_info",
+     "legendFormat": "{{range}} ({{colo}})",
+     "refId": "A",
+     "instant": false,
+     "range": true,
+     "format": "time_series"
+    }
+   ],
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom",
+     "showLegend": true
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "Bps",
+     "custom": {
+      "drawStyle": "line",
+      "lineWidth": 2,
+      "fillOpacity": 0,
+      "pointSize": 8,
+      "showPoints": "never",
+      "spanNulls": false,
+      "axisSoftMin": 0,
+      "gradientMode": "none",
+      "stacking": {
+       "mode": "none",
+       "group": "A"
+      }
+     },
+     "color": {
+      "mode": "palette-classic"
+     }
+    },
+    "overrides": []
+   }
+  },
+  {
+   "type": "timeseries",
+   "title": "Cloudflare ranges: round trip to the exit",
+   "id": 24,
+   "description": "Every 5 minutes the probe goes through one address from each of several Cloudflare ranges, plus the two pinned IPs (pinned-1/2). Cloudflare routes by name, so any of them could carry the tunnel. A range that stays fast while the pinned ones slow down is a candidate to switch to. Here: request to first byte from the exit through that edge (relay → edge → exit and back). Moscow edges connect fastest but take a longer way to the exit.",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "vm"
+   },
+   "gridPos": {
+    "h": 8,
+    "w": 8,
+    "x": 8,
+    "y": 40
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "vm"
+     },
+     "expr": "1000 * cloudflare_range_origin_seconds * on(range) group_left(colo) cloudflare_range_colo_info",
+     "legendFormat": "{{range}} ({{colo}})",
+     "refId": "A",
+     "instant": false,
+     "range": true,
+     "format": "time_series"
+    }
+   ],
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom",
+     "showLegend": true
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "ms",
+     "custom": {
+      "drawStyle": "line",
+      "lineWidth": 2,
+      "fillOpacity": 0,
+      "pointSize": 8,
+      "showPoints": "never",
+      "spanNulls": false,
+      "axisSoftMin": 0,
+      "gradientMode": "none",
+      "stacking": {
+       "mode": "none",
+       "group": "A"
+      }
+     },
+     "color": {
+      "mode": "palette-classic"
+     }
+    },
+    "overrides": []
+   }
+  },
+  {
+   "type": "timeseries",
+   "title": "Cloudflare ranges: TCP connect",
+   "id": 25,
+   "description": "Every 5 minutes the probe goes through one address from each of several Cloudflare ranges, plus the two pinned IPs (pinned-1/2). Cloudflare routes by name, so any of them could carry the tunnel. A range that stays fast while the pinned ones slow down is a candidate to switch to.",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "vm"
+   },
+   "gridPos": {
+    "h": 8,
+    "w": 8,
+    "x": 16,
+    "y": 40
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "vm"
+     },
+     "expr": "1000 * cloudflare_range_connect_seconds * on(range) group_left(colo) cloudflare_range_colo_info",
+     "legendFormat": "{{range}} ({{colo}})",
+     "refId": "A",
+     "instant": false,
+     "range": true,
+     "format": "time_series"
+    }
+   ],
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom",
+     "showLegend": true
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "ms",
+     "custom": {
+      "drawStyle": "line",
+      "lineWidth": 2,
+      "fillOpacity": 0,
+      "pointSize": 8,
+      "showPoints": "never",
+      "spanNulls": false,
+      "axisSoftMin": 0,
+      "gradientMode": "none",
+      "stacking": {
+       "mode": "none",
+       "group": "A"
+      }
+     },
+     "color": {
+      "mode": "palette-classic"
+     }
+    },
+    "overrides": []
+   }
+  },
+  {
    "type": "row",
    "title": "Traffic through the relay",
-   "id": 23,
+   "id": 26,
    "collapsed": false,
    "gridPos": {
     "h": 1,
     "w": 24,
     "x": 0,
-    "y": 40
+    "y": 48
    },
    "panels": []
   },
   {
    "type": "timeseries",
    "title": "Download to users, by path",
-   "id": 24,
+   "id": 27,
    "description": "Bytes per second per outbound group on the relay (5-minute average).",
    "datasource": {
     "type": "prometheus",
@@ -2002,7 +2194,7 @@
     "h": 8,
     "w": 12,
     "x": 0,
-    "y": 41
+    "y": 49
    },
    "targets": [
     {
@@ -2154,7 +2346,7 @@
   {
    "type": "timeseries",
    "title": "Upload from users, by path",
-   "id": 25,
+   "id": 28,
    "description": "Bytes per second per outbound group on the relay (5-minute average).",
    "datasource": {
     "type": "prometheus",
@@ -2164,7 +2356,7 @@
     "h": 8,
     "w": 12,
     "x": 12,
-    "y": 41
+    "y": 49
    },
    "targets": [
     {
@@ -2316,20 +2508,20 @@
   {
    "type": "row",
    "title": "Clients and disconnects",
-   "id": 26,
+   "id": 29,
    "collapsed": false,
    "gridPos": {
     "h": 1,
     "w": 24,
     "x": 0,
-    "y": 49
+    "y": 57
    },
    "panels": []
   },
   {
    "type": "timeseries",
    "title": "Disconnects per hour, by how they ended",
-   "id": 27,
+   "id": 30,
    "description": "A disconnect = a client address with no connection for 10 s. client_closed: VPN off / app stopped. vanished: network gone (~2 min to detect). reset_active: app killed during traffic. stalled: path broke during traffic. Real clients only (session moved 20 KB or held a connection 2+ min) since 2026-11-22; before that, scanners dominate. Lab-checked on a Linux client only; see PHASE1.md.",
    "datasource": {
     "type": "prometheus",
@@ -2339,7 +2531,7 @@
     "h": 8,
     "w": 10,
     "x": 0,
-    "y": 50
+    "y": 58
    },
    "targets": [
     {
@@ -2502,7 +2694,7 @@
   {
    "type": "timeseries",
    "title": "Connections on 443",
-   "id": 28,
+   "id": 31,
    "description": "All TCP connections on 443, scanners included.",
    "datasource": {
     "type": "prometheus",
@@ -2512,7 +2704,7 @@
     "h": 8,
     "w": 6,
     "x": 10,
-    "y": 50
+    "y": 58
    },
    "targets": [
     {
@@ -2637,7 +2829,7 @@
   {
    "type": "timeseries",
    "title": "Scanners and probes per hour",
-   "id": 29,
+   "id": 32,
    "description": "Addresses that touched 443 without acting like a client (internet scanners, censorship probes): REALITY hands them to the decoy page.",
    "datasource": {
     "type": "prometheus",
@@ -2647,7 +2839,7 @@
     "h": 8,
     "w": 4,
     "x": 16,
-    "y": 50
+    "y": 58
    },
    "targets": [
     {
@@ -2720,7 +2912,7 @@
   {
    "type": "stat",
    "title": "Clients connected",
-   "id": 30,
+   "id": 33,
    "description": "Distinct real client addresses with an open connection right now (probe and scanners excluded).",
    "datasource": {
     "type": "prometheus",
@@ -2730,7 +2922,7 @@
     "h": 8,
     "w": 4,
     "x": 20,
-    "y": 50
+    "y": 58
    },
    "targets": [
     {
@@ -2784,20 +2976,20 @@
   {
    "type": "row",
    "title": "Servers",
-   "id": 31,
+   "id": 34,
    "collapsed": false,
    "gridPos": {
     "h": 1,
     "w": 24,
     "x": 0,
-    "y": 58
+    "y": 66
    },
    "panels": []
   },
   {
    "type": "timeseries",
    "title": "CPU busy",
-   "id": 32,
+   "id": 35,
    "description": "",
    "datasource": {
     "type": "prometheus",
@@ -2807,7 +2999,7 @@
     "h": 8,
     "w": 6,
     "x": 0,
-    "y": 59
+    "y": 67
    },
    "targets": [
     {
@@ -2893,7 +3085,7 @@
   {
    "type": "timeseries",
    "title": "Memory available",
-   "id": 33,
+   "id": 36,
    "description": "",
    "datasource": {
     "type": "prometheus",
@@ -2903,7 +3095,7 @@
     "h": 8,
     "w": 6,
     "x": 6,
-    "y": 59
+    "y": 67
    },
    "targets": [
     {
@@ -2989,7 +3181,7 @@
   {
    "type": "timeseries",
    "title": "Xray memory (Go heap)",
-   "id": 34,
+   "id": 37,
    "description": "",
    "datasource": {
     "type": "prometheus",
@@ -2999,7 +3191,7 @@
     "h": 8,
     "w": 6,
     "x": 12,
-    "y": 59
+    "y": 67
    },
    "targets": [
     {
@@ -3085,7 +3277,7 @@
   {
    "type": "timeseries",
    "title": "Errors per hour",
-   "id": 35,
+   "id": 38,
    "description": "No such domain (NXDOMAIN) is normal: apps looking up domains that don't exist. Only failed lookups (timeouts, server errors) alert.",
    "datasource": {
     "type": "prometheus",
@@ -3095,7 +3287,7 @@
     "h": 8,
     "w": 6,
     "x": 18,
-    "y": 59
+    "y": 67
    },
    "targets": [
     {
@@ -3220,7 +3412,7 @@
   {
    "type": "stat",
    "title": "Disk used: relay",
-   "id": 36,
+   "id": 39,
    "description": "",
    "datasource": {
     "type": "prometheus",
@@ -3230,7 +3422,7 @@
     "h": 4,
     "w": 4,
     "x": 0,
-    "y": 67
+    "y": 75
    },
    "targets": [
     {
@@ -3293,7 +3485,7 @@
   {
    "type": "stat",
    "title": "Disk used: exit",
-   "id": 37,
+   "id": 40,
    "description": "",
    "datasource": {
     "type": "prometheus",
@@ -3303,7 +3495,7 @@
     "h": 4,
     "w": 4,
     "x": 4,
-    "y": 67
+    "y": 75
    },
    "targets": [
     {
@@ -3366,7 +3558,7 @@
   {
    "type": "stat",
    "title": "Let's Encrypt cert",
-   "id": 38,
+   "id": 41,
    "description": "Days until the origin certificate CloudFront checks expires (renewed daily).",
    "datasource": {
     "type": "prometheus",
@@ -3376,7 +3568,7 @@
     "h": 4,
     "w": 4,
     "x": 8,
-    "y": 67
+    "y": 75
    },
    "targets": [
     {
@@ -3439,7 +3631,7 @@
   {
    "type": "stat",
    "title": "Cloudflare origin cert",
-   "id": 39,
+   "id": 42,
    "description": "",
    "datasource": {
     "type": "prometheus",
@@ -3449,7 +3641,7 @@
     "h": 4,
     "w": 4,
     "x": 12,
-    "y": 67
+    "y": 75
    },
    "targets": [
     {
@@ -3512,7 +3704,7 @@
   {
    "type": "stat",
    "title": "CDN ranges age",
-   "id": 40,
+   "id": 43,
    "description": "Days since the exit firewall's CDN address list was refreshed (update-ranges.sh).",
    "datasource": {
     "type": "prometheus",
@@ -3522,7 +3714,7 @@
     "h": 4,
     "w": 4,
     "x": 16,
-    "y": 67
+    "y": 75
    },
    "targets": [
     {
@@ -3585,7 +3777,7 @@
   {
    "type": "stat",
    "title": "Monitoring push path",
-   "id": 41,
+   "id": 44,
    "description": "At least one path for the relay's metrics is up.",
    "datasource": {
     "type": "prometheus",
@@ -3595,7 +3787,7 @@
     "h": 4,
     "w": 4,
     "x": 20,
-    "y": 67
+    "y": 75
    },
    "targets": [
     {
@@ -3675,20 +3867,20 @@
   {
    "type": "row",
    "title": "Alerts firing now",
-   "id": 42,
+   "id": 45,
    "collapsed": false,
    "gridPos": {
     "h": 1,
     "w": 24,
     "x": 0,
-    "y": 71
+    "y": 79
    },
    "panels": []
   },
   {
    "type": "table",
    "title": "Firing alerts",
-   "id": 43,
+   "id": 46,
    "datasource": {
     "type": "prometheus",
     "uid": "vm"
@@ -3697,7 +3889,7 @@
     "h": 5,
     "w": 24,
     "x": 0,
-    "y": 72
+    "y": 80
    },
    "targets": [
     {

@@ -199,6 +199,23 @@ timeseries("Which data centre answered (of 3 tries per IP)", [
     12, 12, bars=True, stack=True, palette=True, interval="5m",
     desc="Shifts here mean the provider changed routes to Cloudflare.")
 nextrow(8)
+WITH_COLO = ' * on(range) group_left(colo) cloudflare_range_colo_info'
+RANGES_DESC = ("Every 5 minutes the probe goes through one address from each of several Cloudflare ranges, "
+               "plus the two pinned IPs (pinned-1/2). Cloudflare routes by name, so any of them could carry "
+               "the tunnel. A range that stays fast while the pinned ones slow down is a candidate to switch to.")
+timeseries("Cloudflare ranges: download from the edge", [
+    target('cloudflare_range_download_bytes_per_second' + WITH_COLO, "{{range}} ({{colo}})")],
+    0, 8, unit="Bps", palette=True,
+    desc=RANGES_DESC + " Here: a ~1 MB file from Cloudflare's own cache (cdnjs), so only the relay ↔ edge leg.")
+timeseries("Cloudflare ranges: round trip to the exit", [
+    target('1000 * cloudflare_range_origin_seconds' + WITH_COLO, "{{range}} ({{colo}})")],
+    8, 8, unit="ms", palette=True,
+    desc=RANGES_DESC + " Here: request to first byte from the exit through that edge (relay → edge → exit "
+         "and back). Moscow edges connect fastest but take a longer way to the exit.")
+timeseries("Cloudflare ranges: TCP connect", [
+    target('1000 * cloudflare_range_connect_seconds' + WITH_COLO, "{{range}} ({{colo}})")],
+    16, 8, unit="ms", palette=True, desc=RANGES_DESC)
+nextrow(8)
 
 # ---------------------------------------------------------------- traffic
 row("Traffic through the relay")

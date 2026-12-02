@@ -8,7 +8,7 @@ Nothing is stored or reachable here. The relay has no host firewall, so everythi
 | vmagent | scrapes node_exporter, pushes to `http://victoriametrics/api/v1/write` via the relay's `monitor-in` inbound (`127.0.0.1:10809`); buffers up to 500 MB on disk during outages |
 | node_exporter | host metrics plus the textfile metrics below (`127.0.0.1:9100`) |
 | collector (`../collector/collect.py`, timer every 30 s) | Xray traffic and path health (observatory), container state, log counts, totals of client connections on 443 |
-| probe (`mon-probe` container + `probe/probe.py`, every minute) | a real Xray client connects to the relay's public address and fetches pages as the forward and direct groups; a 10 MB speed test every 15 min |
+| probe (`mon-probe` container + `probe/probe.py`, every minute) | a real Xray client connects to the relay's public address and fetches pages as the forward and direct groups; a 10 MB speed test every 15 min; Cloudflare edges via the pinned IPs every minute, and a comparison of several Cloudflare ranges every 5 min |
 
 ## Disconnect classifier (`classifier/`)
 

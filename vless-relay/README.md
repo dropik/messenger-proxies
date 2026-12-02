@@ -87,7 +87,12 @@ client ──REALITY/xhttp (SNI = WHITELISTED_SNI)──▶ relay :443
   and taken back once the delay was gone.
 - **One Cloudflare IP doesn't mean one route:** from this datacenter, the same IP reaches
   Frankfurt, Amsterdam or Stockholm depending on the connection. The probe records which data
-  centre answers through each IP (`cloudflare_edge_*`).
+  centre answers through each IP (`cloudflare_edge_*`). Every 5 minutes it also compares one
+  address from each of several other Cloudflare ranges with the pinned IPs (`cloudflare_range_*`:
+  connect, round trip to the exit, download of a cached file), to see whether some range stays
+  fast during the evening slowdowns that began around 2026-11-29 (20:40–23:40 MSK, RTT to
+  Cloudflare up to ~450 ms). From here, some ranges land in Moscow (connect ~30 ms, but
+  ~0.3 s round trip to the exit against ~0.1–0.2 s via Frankfurt/Amsterdam).
 - With a single CDN, drop the extra outbounds, the observatory and the balancers, and
   route to `exit-cdn` directly.
 - **Sniffing** (`routeOnly`) reads the domain from TLS/QUIC so phone clients in TUN

@@ -9,9 +9,11 @@ Writes node_exporter textfile metrics. Every 15 minutes it also measures downloa
 import argparse
 import os
 import re
+import secrets
 import subprocess
 import tempfile
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 GROUPS = {"forward": "http://127.0.0.1:18081", "direct": "http://127.0.0.1:18082"}
 TARGETS = {
@@ -29,6 +31,15 @@ TARGETS = {
 # OVH's test file. speed.cloudflare.com answers HTTP 429 once an address has fetched too
 # often, and it refuses single downloads over 25 MB.
 SPEED_URL = "https://proof.ovh.net/files/10Mb.dat"
+# Cloudflare address ranges compared against the pinned IPs. Cloudflare routes by SNI, so any of
+# these reaches our zone; from the relay some land in Moscow (DME), others in FRA/AMS/ARN. The
+# evening slowdowns hit the path to Cloudflare, and this shows whether some ranges stay fast.
+CF_RANGES = {
+    "104.18": "104.18.32.1", "162.159": "162.159.128.1", "188.114.98": "188.114.98.1",
+    "104.21": "104.21.0.1", "104.26": "104.26.0.1", "188.114.96": "188.114.96.1",
+}
+# A ~1 MB file served from Cloudflare's own cache (cdnjs): download speed relay <-> edge.
+CF_RANGE_FILE = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js"
 
 
 def curl(proxy, url, timeout, detail=False):
@@ -92,6 +103,82 @@ def cf_edges(env_file, tries=3):
     return lines
 
 
+def _range_check(host, label, ip):
+    """One Cloudflare address: edge reached and TCP connect, round trip through the edge to the
+    exit (an unknown path, answered 404 by Xray), and download speed of a cached ~1 MB file."""
+    res = f'range="{label}"'
+    r = subprocess.run(["curl", "-s", "--max-time", "6", "--resolve", f"{host}:443:{ip}",
+                        f"https://{host}/cdn-cgi/trace", "-w", "\n@ %{time_connect}\n"],
+                       capture_output=True, text=True)
+    colo = re.search(r"^colo=([A-Z]{3})$", r.stdout, re.M)
+    conn = re.search(r"^@ ([\d.]+)$", r.stdout, re.M)
+    out = [f"cloudflare_range_ok{{{res}}} {1 if colo else 0}"]
+    if colo and conn:
+        out += [f'cloudflare_range_colo_info{{{res},colo="{colo.group(1)}"}} 1',
+                f"cloudflare_range_connect_seconds{{{res}}} {float(conn.group(1)):.3f}"]
+    r = subprocess.run(["curl", "-s", "-o", "/dev/null", "--max-time", "8", "--resolve", f"{host}:443:{ip}",
+                        "-w", "%{http_code} %{time_appconnect} %{time_starttransfer}",
+                        f"https://{host}/{secrets.token_hex(6)}"], capture_output=True, text=True)
+    try:
+        code, tls, first = r.stdout.split()
+        if int(code) > 0:
+            out.append(f"cloudflare_range_origin_seconds{{{res}}} {float(first) - float(tls):.3f}")
+    except ValueError:
+        pass
+    fhost = CF_RANGE_FILE.split("/")[2]
+    r = subprocess.run(["curl", "-s", "-o", "/dev/null", "--max-time", "8", "--resolve", f"{fhost}:443:{ip}",
+                        "-w", "%{http_code} %{size_download} %{time_starttransfer} %{time_total}", CF_RANGE_FILE],
+                       capture_output=True, text=True)
+    try:
+        code, size, first, total = r.stdout.split()
+        size, first, total = float(size), float(first), float(total)
+        # A stalled transfer still counts, with whatever arrived: the stall is what we look for.
+        bps = size / (total - first) if total - first > 0.001 else 0.0
+        out.append(f"cloudflare_range_download_bytes_per_second{{{res}}} {bps:.0f}")
+    except ValueError:
+        out.append(f"cloudflare_range_download_bytes_per_second{{{res}}} 0")
+    return out
+
+
+def cf_ranges(env_file, side_file, every=5):
+    """Compare Cloudflare address ranges (and the pinned IPs) every `every` minutes; in between,
+    repeat the last result so the gauges keep a value."""
+    if time.gmtime().tm_min % every and os.path.exists(side_file):
+        try:
+            return open(side_file).read().splitlines()
+        except OSError:
+            return []
+    try:
+        env = dict(l.strip().split("=", 1) for l in open(env_file) if "=" in l and not l.startswith("#"))
+        host = env["CDN_HOSTNAME"]
+    except (OSError, KeyError):
+        return []
+    targets = dict(CF_RANGES)
+    for n in (1, 2):
+        if env.get(f"CDN_IP_{n}"):
+            targets[f"pinned-{n}"] = env[f"CDN_IP_{n}"]
+    with ThreadPoolExecutor(len(targets)) as pool:
+        results = list(pool.map(lambda kv: _range_check(host, *kv), targets.items()))
+    lines = ["# HELP cloudflare_range_ok Our zone's trace answered via this Cloudflare address",
+             "# TYPE cloudflare_range_ok gauge",
+             "# HELP cloudflare_range_colo_info Data centre the trace landed in",
+             "# TYPE cloudflare_range_colo_info gauge",
+             "# HELP cloudflare_range_connect_seconds TCP connect to the edge via this address",
+             "# TYPE cloudflare_range_connect_seconds gauge",
+             "# HELP cloudflare_range_origin_seconds Request to first byte through the edge to the exit",
+             "# TYPE cloudflare_range_origin_seconds gauge",
+             "# HELP cloudflare_range_download_bytes_per_second ~1 MB cached file from the edge via this address",
+             "# TYPE cloudflare_range_download_bytes_per_second gauge"]
+    for r in results:
+        lines += r
+    try:
+        with open(side_file, "w") as f:
+            f.write("\n".join(lines) + "\n")
+    except OSError:
+        pass
+    return lines
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--out", required=True)
@@ -144,6 +231,7 @@ def main():
         pass
     if a.cdn_env:
         lines += cf_edges(a.cdn_env)
+        lines += cf_ranges(a.cdn_env, a.out + ".ranges")
     lines += ["# HELP probe_last_run_timestamp_seconds Last probe run",
               "# TYPE probe_last_run_timestamp_seconds gauge",
               f"probe_last_run_timestamp_seconds {int(time.time())}"]
