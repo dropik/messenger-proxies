@@ -2044,7 +2044,7 @@
    "type": "timeseries",
    "title": "Cloudflare ranges: round trip to the exit",
    "id": 24,
-   "description": "Every 5 minutes the probe goes through one address from each of several Cloudflare ranges, plus the two pinned IPs (pinned-1/2). Cloudflare routes by name, so any of them could carry the tunnel. A range that stays fast while the pinned ones slow down is a candidate to switch to. Here: request to first byte from the exit through that edge (relay → edge → exit and back). Moscow edges connect fastest but take a longer way to the exit.",
+   "description": "Every 5 minutes the probe goes through one address from each of several Cloudflare ranges, plus the two pinned IPs (pinned-1/2). Cloudflare routes by name, so any of them could carry the tunnel. A range that stays fast while the pinned ones slow down is a candidate to switch to. Here: request to first byte from the exit through that edge (relay → edge → exit and back).",
    "datasource": {
     "type": "prometheus",
     "uid": "vm"

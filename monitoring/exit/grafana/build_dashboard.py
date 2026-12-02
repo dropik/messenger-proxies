@@ -211,7 +211,7 @@ timeseries("Cloudflare ranges: round trip to the exit", [
     target('1000 * cloudflare_range_origin_seconds' + WITH_COLO, "{{range}} ({{colo}})")],
     8, 8, unit="ms", palette=True,
     desc=RANGES_DESC + " Here: request to first byte from the exit through that edge (relay → edge → exit "
-         "and back). Moscow edges connect fastest but take a longer way to the exit.")
+         "and back).")
 timeseries("Cloudflare ranges: TCP connect", [
     target('1000 * cloudflare_range_connect_seconds' + WITH_COLO, "{{range}} ({{colo}})")],
     16, 8, unit="ms", palette=True, desc=RANGES_DESC)
