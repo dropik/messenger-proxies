@@ -40,10 +40,24 @@ groups:
         labels: { severity: warning }
         annotations: { summary: "Relay probe has not run for 5+ minutes" }
 
-      - alert: ProbeSlow
-        expr: max_over_time(probe_download_bytes_per_second{group="forward"}[45m]) < 1000000
+      # Slow, not down: the rules above wait for failures, and on the evening of 2026-12-02
+      # nothing failed. RTT to Cloudflare was 3-6x normal, test pages took 2-7 s and speed tests
+      # dropped to 0.2 MB/s. The slowness comes and goes minute to minute, so each signal is
+      # smoothed over 30-45 minutes. Normal evenings peak at p75 0.9 s, RTT 100 ms and a speed
+      # median above 3.7 MB/s. Backtested on 11-19..12-02, it fired only on 11-21, 11-24 and
+      # 12-02 (three episodes).
+      - alert: VpnSlow
+        expr: |
+          label_set(quantile_over_time(0.75, probe_duration_seconds{host="relay", group="forward", target="generate_204"}[30m]) > 1,
+                    "signal", "test page p75 over 30 min, s")
+          or label_set(quantile_over_time(0.5, max(tcp_peer_rtt_median_ms{host="relay", name=~"cloudflare-.*"})[30m:1m]) > 200,
+                       "signal", "RTT to Cloudflare, median over 30 min, ms")
+          or label_set(quantile_over_time(0.5, probe_download_bytes_per_second{host="relay", group="forward"}[45m]) < 1500000,
+                       "signal", "speed test median over 45 min, B/s")
+        for: 5m
+        keep_firing_for: 15m
         labels: { severity: warning }
-        annotations: { summary: "Relay probe: forward download under 1 MB/s for 45 minutes (throttling?)" }
+        annotations: { summary: "VPN slow (still working): {{ $labels.signal }} = {{ $value | printf \"%.4g\" }}" }
 
       - alert: AllExitPathsDown
         expr: max(xray_observatory_alive{host="relay", tag=~"exit-.*"}) == 0

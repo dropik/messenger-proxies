@@ -48,7 +48,7 @@ inhibit_rules:
   - source_matchers: [ 'alertname="RelayDataMissing"' ]
     target_matchers: [ 'host="relay"', 'alertname!="RelayDataMissing"' ]
   - source_matchers: [ 'alertname="AllExitPathsDown"' ]
-    target_matchers: [ 'alertname=~"CloudflarePathDown|FallbackPathDown|SplitPathDown|ProbeForwardFailing|ProbeTargetFailing|ProbeSlow"' ]
+    target_matchers: [ 'alertname=~"CloudflarePathDown|FallbackPathDown|SplitPathDown|ProbeForwardFailing|ProbeTargetFailing|VpnSlow"' ]
   - source_matchers: [ 'alertname=~"ProbeForwardFailing|ProbeDirectFailing"' ]
     target_matchers: [ 'alertname="ProbeTargetFailing"' ]
     equal: [ group ]
