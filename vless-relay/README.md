@@ -58,9 +58,18 @@ client ──REALITY/xhttp (SNI = WHITELISTED_SNI)──▶ relay :443
   removed: health checks passed while real connections froze, so the balancers kept sending
   traffic there on bad Cloudflare evenings.
 - **Routing:**
-  - YouTube (sniffed by domain, `geosite:youtube`) goes over the `yt-cf-*` outbounds (7 on the
-    live relay, spread over both pinned IPs), so it doesn't share connections with the rest.
-  - Everything else: Cloudflare (`exit-cdn` and `exit-cdn-2`).
+  - YouTube (sniffed by domain, `geosite:youtube`) goes over the `yt-cf-*` outbounds (9 on the
+    live relay), so it doesn't share connections with the rest.
+  - Everything else: Cloudflare (`exit-cdn` … `exit-cdn-4`).
+  - **Four Cloudflare addresses** since 2026-12-03: the zone's two pinned IPs plus
+    `188.114.98.1` and `188.114.96.1` (Cloudflare routes by SNI, so any address that serves the
+    zone works). On the evening of 2026-12-03 (21:18–23:13 MSK, six rounds of real tunnel
+    traffic per address), tunnel downloads through one address at a time, sometimes two, stopped
+    dead after 3–8 MB for a few minutes, then that address recovered and another was hit: pinned
+    IPs three and two times, 188.114.96 once, 188.114.98 never. Spreading connections over four
+    addresses halves the share that stalls. Addresses in 104.18–104.26 and 162.159 serve the zone
+    for a page or two, then freeze every tunnel from here, so they are unusable. Health checks
+    are tiny requests and don't see these stalls; the spread is what helps.
   - Fallback (when every outbound in a balancer fails or answers in 1 s or more): the first
     outbound of the same balancer (`yt-cf-1`, `exit-cdn`), so traffic stays on slow Cloudflare
     rather than going nowhere. Without a `fallbackTag`, Xray would use the first outbound in
