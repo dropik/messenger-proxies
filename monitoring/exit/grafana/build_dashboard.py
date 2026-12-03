@@ -141,7 +141,7 @@ row("Paths (health checks from the relay, every minute)")
 state_timeline("Path health", 'xray_observatory_alive{host="relay",tag=~"exit-.*|mon-.*"}',
                "{{tag}}", 0, 12, desc="exit-cdn / exit-cdn-2 = Cloudflare via the zone's two pinned IPs, "
                "exit-cdn-3 via 188.114.98.1, exit-cdn-4 via 188.114.96.1, mon-* = the monitoring push paths "
-               "(YouTube's yt-cf-* are in the response-time panel).")
+               "(until 2026-12-03, YouTube had its own yt-cf-* outbounds).")
 CF_TAGS = 'exit-cdn.*|yt-cf-.*'
 timeseries("Health check response time", [
     target(f'min(xray_observatory_delay_ms{{host="relay",tag=~"{CF_TAGS}"}} > 0)', "Cloudflare, fastest", ref="A"),

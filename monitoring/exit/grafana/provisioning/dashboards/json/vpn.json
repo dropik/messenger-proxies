@@ -630,7 +630,7 @@
    "type": "state-timeline",
    "title": "Path health",
    "id": 10,
-   "description": "exit-cdn / exit-cdn-2 = Cloudflare via the zone's two pinned IPs, exit-cdn-3 via 188.114.98.1, exit-cdn-4 via 188.114.96.1, mon-* = the monitoring push paths (YouTube's yt-cf-* are in the response-time panel).",
+   "description": "exit-cdn / exit-cdn-2 = Cloudflare via the zone's two pinned IPs, exit-cdn-3 via 188.114.98.1, exit-cdn-4 via 188.114.96.1, mon-* = the monitoring push paths (until 2026-12-03, YouTube had its own yt-cf-* outbounds).",
    "datasource": {
     "type": "prometheus",
     "uid": "vm"

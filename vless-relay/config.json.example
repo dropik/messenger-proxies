@@ -76,7 +76,7 @@
           "path": "/XHTTP_PATH",
           "host": "CDN_HOSTNAME",
           "mode": "stream-up",
-          "xmux": { "maxConcurrency": "4-8", "hMaxRequestTimes": "200-400", "hMaxReusableSecs": "600-900" }
+          "xmux": { "maxConcurrency": "2-4", "hMaxRequestTimes": "200-400", "hMaxReusableSecs": "600-900" }
         }
       }
     },
@@ -104,63 +104,7 @@
           "path": "/XHTTP_PATH",
           "host": "CDN_HOSTNAME",
           "mode": "stream-up",
-          "xmux": { "maxConcurrency": "4-8", "hMaxRequestTimes": "200-400", "hMaxReusableSecs": "600-900" }
-        }
-      }
-    },
-    {
-      "tag": "yt-cf-1",
-      "protocol": "vless",
-      "settings": {
-        "vnext": [
-          {
-            "address": "CDN_HOSTNAME",
-            "port": 443,
-            "users": [{ "id": "RELAY_UUID", "encryption": "none" }]
-          }
-        ]
-      },
-      "streamSettings": {
-        "network": "xhttp",
-        "security": "tls",
-        "tlsSettings": {
-          "serverName": "CDN_HOSTNAME",
-          "fingerprint": "chrome",
-          "alpn": ["h2"]
-        },
-        "xhttpSettings": {
-          "path": "/XHTTP_PATH",
-          "host": "CDN_HOSTNAME",
-          "mode": "stream-up",
-          "xmux": { "maxConcurrency": "4-8", "hMaxRequestTimes": "200-400", "hMaxReusableSecs": "600-900" }
-        }
-      }
-    },
-    {
-      "tag": "yt-cf-2",
-      "protocol": "vless",
-      "settings": {
-        "vnext": [
-          {
-            "address": "CDN_IP_2",
-            "port": 443,
-            "users": [{ "id": "RELAY_UUID", "encryption": "none" }]
-          }
-        ]
-      },
-      "streamSettings": {
-        "network": "xhttp",
-        "security": "tls",
-        "tlsSettings": {
-          "serverName": "CDN_HOSTNAME",
-          "fingerprint": "chrome",
-          "alpn": ["h2"]
-        },
-        "xhttpSettings": {
-          "path": "/XHTTP_PATH",
-          "host": "CDN_HOSTNAME",
-          "mode": "stream-up",
-          "xmux": { "maxConcurrency": "4-8", "hMaxRequestTimes": "200-400", "hMaxReusableSecs": "600-900" }
+          "xmux": { "maxConcurrency": "2-4", "hMaxRequestTimes": "200-400", "hMaxReusableSecs": "600-900" }
         }
       }
     },
@@ -170,7 +114,7 @@
     }
   ],
   "burstObservatory": {
-    "subjectSelector": ["exit-", "yt-"],
+    "subjectSelector": ["exit-"],
     "pingConfig": {
       "destination": "https://www.gstatic.com/generate_204",
       "interval": "1m",
@@ -180,12 +124,6 @@
   },
   "routing": {
     "balancers": [
-      {
-        "tag": "youtube",
-        "selector": ["yt-cf"],
-        "fallbackTag": "yt-cf-1",
-        "strategy": { "type": "leastLoad", "settings": { "expected": 2, "maxRTT": "1000ms" } }
-      },
       {
         "tag": "rest",
         "selector": ["exit-cdn"],
@@ -198,11 +136,6 @@
         "type": "field",
         "user": ["direct@relay"],
         "outboundTag": "direct"
-      },
-      {
-        "type": "field",
-        "domain": ["geosite:youtube"],
-        "balancerTag": "youtube"
       },
       {
         "type": "field",
