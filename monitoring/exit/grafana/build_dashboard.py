@@ -115,11 +115,11 @@ stat("Forward", 'min(probe_success{host="relay",group="forward",target="generate
 stat("Direct", 'min(probe_success{host="relay",group="direct",target="generate_204"})', 3, 3,
      mappings=updown_mappings("OK", "FAILING"), desc="Probe as the direct group (exits in Russia).")
 stat("Cloudflare", 'max(xray_observatory_alive{host="relay",tag=~"exit-cdn.*"})', 6, 3,
-     mappings=updown_mappings(), desc="Relay health check through Cloudflare, the main path (UP if either "
-     "of the zone's two addresses works).")
+     mappings=updown_mappings(), desc="Relay health check through Cloudflare (UP if any of the four Cloudflare "
+     "addresses works).")
 stat("RTT to Cloudflare", 'max(tcp_peer_rtt_median_ms{host="relay",name=~"cloudflare-.*"})', 9, 6, unit="ms",
-     decimals=0, desc="Median round trip of the relay's busy connections to Cloudflare (worse of the two "
-     "pinned IPs). Normally ~70 ms; on the slow evenings since 2026-11-29 it reached 400-480 ms.",
+     decimals=0, desc="Median round trip of the relay's busy connections to Cloudflare (worst of the four "
+     "addresses). Normally ~70 ms; on the slow evenings since 2026-11-29 it reached 400-480 ms.",
      thresholds={"mode": "absolute", "steps": [{"color": GOOD, "value": None},
                                                {"color": WARN, "value": 150}, {"color": CRIT, "value": 250}]})
 stat("Data age", 'time() - max(timestamp(up{host="relay",job="node"}))', 15, 3, unit="s",
@@ -139,8 +139,9 @@ nextrow(4)
 # ---------------------------------------------------------------- paths
 row("Paths (health checks from the relay, every minute)")
 state_timeline("Path health", 'xray_observatory_alive{host="relay",tag=~"exit-.*|mon-.*"}',
-               "{{tag}}", 0, 12, desc="exit-cdn = Cloudflare via the first pinned IP, exit-cdn-2 via the "
-               "second, mon-* = the monitoring push paths (YouTube's yt-cf-* are in the response-time panel).")
+               "{{tag}}", 0, 12, desc="exit-cdn / exit-cdn-2 = Cloudflare via the zone's two pinned IPs, "
+               "exit-cdn-3 via 188.114.98.1, exit-cdn-4 via 188.114.96.1, mon-* = the monitoring push paths "
+               "(YouTube's yt-cf-* are in the response-time panel).")
 CF_TAGS = 'exit-cdn.*|yt-cf-.*'
 timeseries("Health check response time", [
     target(f'min(xray_observatory_delay_ms{{host="relay",tag=~"{CF_TAGS}"}} > 0)', "Cloudflare, fastest", ref="A"),
@@ -167,30 +168,31 @@ nextrow(8)
 
 # ---------------------------------------------------------------- TCP to/from Cloudflare
 row("TCP: relay → Cloudflare, exit ← CDNs (every 30 s)")
-PEERS = ["cloudflare-1", "cloudflare-2", "from-cdns"]
 timeseries("Stuck connections", [
     target('tcp_peer_stuck_conns', "{{name}}: unacked 2+ s", ref="A"),
     target('tcp_peer_backoff_conns', "{{name}}: backoff", ref="B")],
-    0, 8, names=[f"{p}: {k}" for k in ("unacked 2+ s", "backoff") for p in PEERS],
-    desc="cloudflare-1/2: the relay's connections to each of the zone's addresses. from-cdns: the "
+    0, 8, palette=True,
+    desc="cloudflare-1..4: the relay's connections to each Cloudflare address (1/2 = pinned IPs, "
+         "3 = 188.114.98.1, 4 = 188.114.96.1). from-cdns: the "
          "exit's connections from Cloudflare. Stuck = sent data unacknowledged for 2+ s.")
 timeseries("Loss signals per minute", [
     target('60 * rate(tcp_peer_retrans_segments_total[5m])', "{{name}}: retransmits", ref="A"),
     target('60 * rate(tcp_peer_rcv_ooo_packets_total[5m])', "{{name}}: out of order in", ref="B")],
-    8, 8, names=[f"{p}: {k}" for k in ("retransmits", "out of order in") for p in PEERS],
+    8, 8, palette=True,
     desc="Retransmits = loss on the way out; out of order in = loss on the way in. Loss on the "
          "relay's side and clean exit = the problem is between the relay and Cloudflare.")
 timeseries("RTT", [
     target('tcp_peer_rtt_median_ms', "{{name}}: median", ref="A"),
     target('tcp_peer_rtt_max_ms', "{{name}}: max", ref="B")],
-    16, 8, unit="ms", names=[f"{p}: {k}" for k in ("median", "max") for p in PEERS],
+    16, 8, unit="ms", palette=True,
     desc="Connections that carried data in the last minute only (an idle connection keeps its last "
          "RTT for hours).")
 nextrow(8)
 timeseries("Cloudflare data centres reached from the relay (TCP connect)", [
     target('1000 * cloudflare_edge_connect_seconds', "{{colo}} via IP {{ip}}")],
     0, 12, unit="ms", palette=True,
-    desc="Every minute the probe connects 3 times through each pinned IP. The relay's provider sends "
+    desc="Every minute the probe connects 3 times through each Cloudflare address (IP 1-4 as in "
+         "the TCP panels). The relay's provider sends "
          "connections over different routes, so one IP reaches several data centres; a bad route shows "
          "up here as one data centre slowing down or appearing/disappearing.")
 timeseries("Which data centre answered (of 3 tries per IP)", [
@@ -198,22 +200,23 @@ timeseries("Which data centre answered (of 3 tries per IP)", [
     12, 12, bars=True, stack=True, palette=True, interval="5m",
     desc="Shifts here mean the provider changed routes to Cloudflare.")
 nextrow(8)
-WITH_COLO = ' * on(range) group_left(colo) cloudflare_range_colo_info'
-RANGES_DESC = ("Every 5 minutes the probe goes through one address from each of several Cloudflare ranges, "
-               "plus the two pinned IPs (pinned-1/2). Cloudflare routes by name, so any of them could carry "
-               "the tunnel. A range that stays fast while the pinned ones slow down is a candidate to switch to.")
-timeseries("Cloudflare ranges: download from the edge", [
-    target('cloudflare_range_download_bytes_per_second' + WITH_COLO, "{{range}} ({{colo}})")],
-    0, 8, unit="Bps", palette=True,
-    desc=RANGES_DESC + " Here: a ~1 MB file from Cloudflare's own cache (cdnjs), so only the relay ↔ edge leg.")
-timeseries("Cloudflare ranges: round trip to the exit", [
-    target('1000 * cloudflare_range_origin_seconds' + WITH_COLO, "{{range}} ({{colo}})")],
-    8, 8, unit="ms", palette=True,
-    desc=RANGES_DESC + " Here: request to first byte from the exit through that edge (relay → edge → exit "
-         "and back).")
-timeseries("Cloudflare ranges: TCP connect", [
-    target('1000 * cloudflare_range_connect_seconds' + WITH_COLO, "{{range}} ({{colo}})")],
-    16, 8, unit="ms", palette=True, desc=RANGES_DESC)
+TUNNEL_DESC = ("The probe's own Xray client sends real tunnel traffic through each Cloudflare address, "
+               "on its own connections (exit-cdn/-2 = pinned IPs, -3 = 188.114.98.1, -4 = 188.114.96.1). "
+               "On bad evenings one address at a time stops dead after 3-8 MB for a few minutes while the "
+               "others stay fast; small requests and health checks often still pass.")
+timeseries("Tunnel per Cloudflare address: small requests", [
+    target('cloudflare_tunnel_page_seconds{host="relay"}', "{{addr}}")],
+    0, 8, unit="s", palette=True,
+    desc=TUNNEL_DESC + " Here: median of 3 requests per address, every minute (failures count as 10 s).")
+timeseries("Tunnel per Cloudflare address: 10 MB download", [
+    target('cloudflare_tunnel_download_bytes_per_second{host="relay"}', "{{addr}}")],
+    8, 8, unit="Bps", palette=True,
+    desc=TUNNEL_DESC + " Here: 17:00-01:00 MSK, every 5 minutes one address in turn (each about every "
+         "20 minutes); the line holds the last result.")
+timeseries("Tunnel per Cloudflare address: MB that arrived (of 10)", [
+    target('cloudflare_tunnel_download_bytes{host="relay"} / 1e6', "{{addr}}")],
+    16, 8, palette=True,
+    desc=TUNNEL_DESC + " Under 10 = the download stalled before finishing (30 s limit).")
 nextrow(8)
 
 # ---------------------------------------------------------------- traffic

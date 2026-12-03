@@ -240,7 +240,7 @@
    "type": "stat",
    "title": "Cloudflare",
    "id": 4,
-   "description": "Relay health check through Cloudflare, the main path (UP if either of the zone's two addresses works).",
+   "description": "Relay health check through Cloudflare (UP if any of the four Cloudflare addresses works).",
    "datasource": {
     "type": "prometheus",
     "uid": "vm"
@@ -330,7 +330,7 @@
    "type": "stat",
    "title": "RTT to Cloudflare",
    "id": 5,
-   "description": "Median round trip of the relay's busy connections to Cloudflare (worse of the two pinned IPs). Normally ~70 ms; on the slow evenings since 2026-11-29 it reached 400-480 ms.",
+   "description": "Median round trip of the relay's busy connections to Cloudflare (worst of the four addresses). Normally ~70 ms; on the slow evenings since 2026-11-29 it reached 400-480 ms.",
    "datasource": {
     "type": "prometheus",
     "uid": "vm"
@@ -630,7 +630,7 @@
    "type": "state-timeline",
    "title": "Path health",
    "id": 10,
-   "description": "exit-cdn = Cloudflare via the first pinned IP, exit-cdn-2 via the second, mon-* = the monitoring push paths (YouTube's yt-cf-* are in the response-time panel).",
+   "description": "exit-cdn / exit-cdn-2 = Cloudflare via the zone's two pinned IPs, exit-cdn-3 via 188.114.98.1, exit-cdn-4 via 188.114.96.1, mon-* = the monitoring push paths (YouTube's yt-cf-* are in the response-time panel).",
    "datasource": {
     "type": "prometheus",
     "uid": "vm"
@@ -1186,7 +1186,7 @@
    "type": "timeseries",
    "title": "Stuck connections",
    "id": 17,
-   "description": "cloudflare-1/2: the relay's connections to each of the zone's addresses. from-cdns: the exit's connections from Cloudflare. Stuck = sent data unacknowledged for 2+ s.",
+   "description": "cloudflare-1..4: the relay's connections to each Cloudflare address (1/2 = pinned IPs, 3 = 188.114.98.1, 4 = 188.114.96.1). from-cdns: the exit's connections from Cloudflare. Stuck = sent data unacknowledged for 2+ s.",
    "datasource": {
     "type": "prometheus",
     "uid": "vm"
@@ -1252,102 +1252,10 @@
       }
      },
      "color": {
-      "mode": "fixed",
-      "fixedColor": "#3987e5"
+      "mode": "palette-classic"
      }
     },
-    "overrides": [
-     {
-      "matcher": {
-       "id": "byName",
-       "options": "cloudflare-1: unacked 2+ s"
-      },
-      "properties": [
-       {
-        "id": "color",
-        "value": {
-         "mode": "fixed",
-         "fixedColor": "#3987e5"
-        }
-       }
-      ]
-     },
-     {
-      "matcher": {
-       "id": "byName",
-       "options": "cloudflare-2: unacked 2+ s"
-      },
-      "properties": [
-       {
-        "id": "color",
-        "value": {
-         "mode": "fixed",
-         "fixedColor": "#d95926"
-        }
-       }
-      ]
-     },
-     {
-      "matcher": {
-       "id": "byName",
-       "options": "from-cdns: unacked 2+ s"
-      },
-      "properties": [
-       {
-        "id": "color",
-        "value": {
-         "mode": "fixed",
-         "fixedColor": "#199e70"
-        }
-       }
-      ]
-     },
-     {
-      "matcher": {
-       "id": "byName",
-       "options": "cloudflare-1: backoff"
-      },
-      "properties": [
-       {
-        "id": "color",
-        "value": {
-         "mode": "fixed",
-         "fixedColor": "#c98500"
-        }
-       }
-      ]
-     },
-     {
-      "matcher": {
-       "id": "byName",
-       "options": "cloudflare-2: backoff"
-      },
-      "properties": [
-       {
-        "id": "color",
-        "value": {
-         "mode": "fixed",
-         "fixedColor": "#d55181"
-        }
-       }
-      ]
-     },
-     {
-      "matcher": {
-       "id": "byName",
-       "options": "from-cdns: backoff"
-      },
-      "properties": [
-       {
-        "id": "color",
-        "value": {
-         "mode": "fixed",
-         "fixedColor": "#0ca30c"
-        }
-       }
-      ]
-     }
-    ]
+    "overrides": []
    }
   },
   {
@@ -1420,102 +1328,10 @@
       }
      },
      "color": {
-      "mode": "fixed",
-      "fixedColor": "#3987e5"
+      "mode": "palette-classic"
      }
     },
-    "overrides": [
-     {
-      "matcher": {
-       "id": "byName",
-       "options": "cloudflare-1: retransmits"
-      },
-      "properties": [
-       {
-        "id": "color",
-        "value": {
-         "mode": "fixed",
-         "fixedColor": "#3987e5"
-        }
-       }
-      ]
-     },
-     {
-      "matcher": {
-       "id": "byName",
-       "options": "cloudflare-2: retransmits"
-      },
-      "properties": [
-       {
-        "id": "color",
-        "value": {
-         "mode": "fixed",
-         "fixedColor": "#d95926"
-        }
-       }
-      ]
-     },
-     {
-      "matcher": {
-       "id": "byName",
-       "options": "from-cdns: retransmits"
-      },
-      "properties": [
-       {
-        "id": "color",
-        "value": {
-         "mode": "fixed",
-         "fixedColor": "#199e70"
-        }
-       }
-      ]
-     },
-     {
-      "matcher": {
-       "id": "byName",
-       "options": "cloudflare-1: out of order in"
-      },
-      "properties": [
-       {
-        "id": "color",
-        "value": {
-         "mode": "fixed",
-         "fixedColor": "#c98500"
-        }
-       }
-      ]
-     },
-     {
-      "matcher": {
-       "id": "byName",
-       "options": "cloudflare-2: out of order in"
-      },
-      "properties": [
-       {
-        "id": "color",
-        "value": {
-         "mode": "fixed",
-         "fixedColor": "#d55181"
-        }
-       }
-      ]
-     },
-     {
-      "matcher": {
-       "id": "byName",
-       "options": "from-cdns: out of order in"
-      },
-      "properties": [
-       {
-        "id": "color",
-        "value": {
-         "mode": "fixed",
-         "fixedColor": "#0ca30c"
-        }
-       }
-      ]
-     }
-    ]
+    "overrides": []
    }
   },
   {
@@ -1588,109 +1404,17 @@
       }
      },
      "color": {
-      "mode": "fixed",
-      "fixedColor": "#3987e5"
+      "mode": "palette-classic"
      }
     },
-    "overrides": [
-     {
-      "matcher": {
-       "id": "byName",
-       "options": "cloudflare-1: median"
-      },
-      "properties": [
-       {
-        "id": "color",
-        "value": {
-         "mode": "fixed",
-         "fixedColor": "#3987e5"
-        }
-       }
-      ]
-     },
-     {
-      "matcher": {
-       "id": "byName",
-       "options": "cloudflare-2: median"
-      },
-      "properties": [
-       {
-        "id": "color",
-        "value": {
-         "mode": "fixed",
-         "fixedColor": "#d95926"
-        }
-       }
-      ]
-     },
-     {
-      "matcher": {
-       "id": "byName",
-       "options": "from-cdns: median"
-      },
-      "properties": [
-       {
-        "id": "color",
-        "value": {
-         "mode": "fixed",
-         "fixedColor": "#199e70"
-        }
-       }
-      ]
-     },
-     {
-      "matcher": {
-       "id": "byName",
-       "options": "cloudflare-1: max"
-      },
-      "properties": [
-       {
-        "id": "color",
-        "value": {
-         "mode": "fixed",
-         "fixedColor": "#c98500"
-        }
-       }
-      ]
-     },
-     {
-      "matcher": {
-       "id": "byName",
-       "options": "cloudflare-2: max"
-      },
-      "properties": [
-       {
-        "id": "color",
-        "value": {
-         "mode": "fixed",
-         "fixedColor": "#d55181"
-        }
-       }
-      ]
-     },
-     {
-      "matcher": {
-       "id": "byName",
-       "options": "from-cdns: max"
-      },
-      "properties": [
-       {
-        "id": "color",
-        "value": {
-         "mode": "fixed",
-         "fixedColor": "#0ca30c"
-        }
-       }
-      ]
-     }
-    ]
+    "overrides": []
    }
   },
   {
    "type": "timeseries",
    "title": "Cloudflare data centres reached from the relay (TCP connect)",
    "id": 20,
-   "description": "Every minute the probe connects 3 times through each pinned IP. The relay's provider sends connections over different routes, so one IP reaches several data centres; a bad route shows up here as one data centre slowing down or appearing/disappearing.",
+   "description": "Every minute the probe connects 3 times through each Cloudflare address (IP 1-4 as in the TCP panels). The relay's provider sends connections over different routes, so one IP reaches several data centres; a bad route shows up here as one data centre slowing down or appearing/disappearing.",
    "datasource": {
     "type": "prometheus",
     "uid": "vm"
@@ -1817,9 +1541,9 @@
   },
   {
    "type": "timeseries",
-   "title": "Cloudflare ranges: download from the edge",
+   "title": "Tunnel per Cloudflare address: small requests",
    "id": 22,
-   "description": "Every 5 minutes the probe goes through one address from each of several Cloudflare ranges, plus the two pinned IPs (pinned-1/2). Cloudflare routes by name, so any of them could carry the tunnel. A range that stays fast while the pinned ones slow down is a candidate to switch to. Here: a ~1 MB file from Cloudflare's own cache (cdnjs), so only the relay ↔ edge leg.",
+   "description": "The probe's own Xray client sends real tunnel traffic through each Cloudflare address, on its own connections (exit-cdn/-2 = pinned IPs, -3 = 188.114.98.1, -4 = 188.114.96.1). On bad evenings one address at a time stops dead after 3-8 MB for a few minutes while the others stay fast; small requests and health checks often still pass. Here: median of 3 requests per address, every minute (failures count as 10 s).",
    "datasource": {
     "type": "prometheus",
     "uid": "vm"
@@ -1836,8 +1560,72 @@
       "type": "prometheus",
       "uid": "vm"
      },
-     "expr": "cloudflare_range_download_bytes_per_second * on(range) group_left(colo) cloudflare_range_colo_info",
-     "legendFormat": "{{range}} ({{colo}})",
+     "expr": "cloudflare_tunnel_page_seconds{host=\"relay\"}",
+     "legendFormat": "{{addr}}",
+     "refId": "A",
+     "instant": false,
+     "range": true,
+     "format": "time_series"
+    }
+   ],
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom",
+     "showLegend": true
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "s",
+     "custom": {
+      "drawStyle": "line",
+      "lineWidth": 2,
+      "fillOpacity": 0,
+      "pointSize": 8,
+      "showPoints": "never",
+      "spanNulls": false,
+      "axisSoftMin": 0,
+      "gradientMode": "none",
+      "stacking": {
+       "mode": "none",
+       "group": "A"
+      }
+     },
+     "color": {
+      "mode": "palette-classic"
+     }
+    },
+    "overrides": []
+   }
+  },
+  {
+   "type": "timeseries",
+   "title": "Tunnel per Cloudflare address: 10 MB download",
+   "id": 23,
+   "description": "The probe's own Xray client sends real tunnel traffic through each Cloudflare address, on its own connections (exit-cdn/-2 = pinned IPs, -3 = 188.114.98.1, -4 = 188.114.96.1). On bad evenings one address at a time stops dead after 3-8 MB for a few minutes while the others stay fast; small requests and health checks often still pass. Here: 17:00-01:00 MSK, every 5 minutes one address in turn (each about every 20 minutes); the line holds the last result.",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "vm"
+   },
+   "gridPos": {
+    "h": 8,
+    "w": 8,
+    "x": 8,
+    "y": 40
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "vm"
+     },
+     "expr": "cloudflare_tunnel_download_bytes_per_second{host=\"relay\"}",
+     "legendFormat": "{{addr}}",
      "refId": "A",
      "instant": false,
      "range": true,
@@ -1881,73 +1669,9 @@
   },
   {
    "type": "timeseries",
-   "title": "Cloudflare ranges: round trip to the exit",
-   "id": 23,
-   "description": "Every 5 minutes the probe goes through one address from each of several Cloudflare ranges, plus the two pinned IPs (pinned-1/2). Cloudflare routes by name, so any of them could carry the tunnel. A range that stays fast while the pinned ones slow down is a candidate to switch to. Here: request to first byte from the exit through that edge (relay → edge → exit and back).",
-   "datasource": {
-    "type": "prometheus",
-    "uid": "vm"
-   },
-   "gridPos": {
-    "h": 8,
-    "w": 8,
-    "x": 8,
-    "y": 40
-   },
-   "targets": [
-    {
-     "datasource": {
-      "type": "prometheus",
-      "uid": "vm"
-     },
-     "expr": "1000 * cloudflare_range_origin_seconds * on(range) group_left(colo) cloudflare_range_colo_info",
-     "legendFormat": "{{range}} ({{colo}})",
-     "refId": "A",
-     "instant": false,
-     "range": true,
-     "format": "time_series"
-    }
-   ],
-   "options": {
-    "legend": {
-     "displayMode": "list",
-     "placement": "bottom",
-     "showLegend": true
-    },
-    "tooltip": {
-     "mode": "multi",
-     "sort": "desc"
-    }
-   },
-   "fieldConfig": {
-    "defaults": {
-     "unit": "ms",
-     "custom": {
-      "drawStyle": "line",
-      "lineWidth": 2,
-      "fillOpacity": 0,
-      "pointSize": 8,
-      "showPoints": "never",
-      "spanNulls": false,
-      "axisSoftMin": 0,
-      "gradientMode": "none",
-      "stacking": {
-       "mode": "none",
-       "group": "A"
-      }
-     },
-     "color": {
-      "mode": "palette-classic"
-     }
-    },
-    "overrides": []
-   }
-  },
-  {
-   "type": "timeseries",
-   "title": "Cloudflare ranges: TCP connect",
+   "title": "Tunnel per Cloudflare address: MB that arrived (of 10)",
    "id": 24,
-   "description": "Every 5 minutes the probe goes through one address from each of several Cloudflare ranges, plus the two pinned IPs (pinned-1/2). Cloudflare routes by name, so any of them could carry the tunnel. A range that stays fast while the pinned ones slow down is a candidate to switch to.",
+   "description": "The probe's own Xray client sends real tunnel traffic through each Cloudflare address, on its own connections (exit-cdn/-2 = pinned IPs, -3 = 188.114.98.1, -4 = 188.114.96.1). On bad evenings one address at a time stops dead after 3-8 MB for a few minutes while the others stay fast; small requests and health checks often still pass. Under 10 = the download stalled before finishing (30 s limit).",
    "datasource": {
     "type": "prometheus",
     "uid": "vm"
@@ -1964,8 +1688,8 @@
       "type": "prometheus",
       "uid": "vm"
      },
-     "expr": "1000 * cloudflare_range_connect_seconds * on(range) group_left(colo) cloudflare_range_colo_info",
-     "legendFormat": "{{range}} ({{colo}})",
+     "expr": "cloudflare_tunnel_download_bytes{host=\"relay\"} / 1e6",
+     "legendFormat": "{{addr}}",
      "refId": "A",
      "instant": false,
      "range": true,
@@ -1985,7 +1709,7 @@
    },
    "fieldConfig": {
     "defaults": {
-     "unit": "ms",
+     "unit": "none",
      "custom": {
       "drawStyle": "line",
       "lineWidth": 2,

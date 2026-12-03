@@ -6,8 +6,14 @@ Writes /etc/monitoring/probe-client.json (mode 600): two local HTTP proxies,
 routed like direct). Both connect to the relay's public address the way the client links
 do. Prints no secrets.
 
+Also one proxy per Cloudflare address the relay uses (127.0.0.1:18090 and up): a copy of the
+relay's own exit-cdn* outbound, dialling that address directly, so the probe can push real
+tunnel traffic through each address on its own connections. The list goes to
+/etc/monitoring/probe-addresses.json (outbound tag -> port and address) for probe.py.
+
 usage: make-probe-client.py RELAY_CONFIG SUBS_JSON [OUT]
 """
+import copy
 import json
 import os
 import re
@@ -60,7 +66,30 @@ client = {
         {"type": "field", "inboundTag": ["direct"], "outboundTag": "as-direct"},
     ]},
 }
+
+# One proxy per Cloudflare address. The relay resolves the CDN hostname through its pinned
+# hosts entries; this client runs outside that container, so it gets the address itself
+# (never a DNS lookup of the hostname).
+env = dict(l.strip().split("=", 1) for l in open(os.path.join(os.path.dirname(os.path.abspath(conf)), ".env"))
+           if "=" in l and not l.startswith("#"))
+addresses = {}
+for o in c["outbounds"]:
+    if not o["tag"].startswith("exit-cdn"):
+        continue
+    ip = o["settings"]["vnext"][0]["address"]
+    if ip == env.get("CDN_HOSTNAME"):
+        ip = env["CDN_IP_1"]
+    port = 18090 + len(addresses)
+    x = copy.deepcopy(o)
+    x["tag"] = "cf-" + o["tag"]
+    x["settings"]["vnext"][0]["address"] = ip
+    client["outbounds"].append(x)
+    client["inbounds"].append({"tag": "in-" + o["tag"], "listen": "127.0.0.1", "port": port, "protocol": "http"})
+    client["routing"]["rules"].append({"type": "field", "inboundTag": ["in-" + o["tag"]], "outboundTag": x["tag"]})
+    addresses[o["tag"]] = {"port": port, "ip": ip}
+
 old = os.umask(0o077)
 json.dump(client, open(out, "w"), indent=2)
+json.dump(addresses, open(os.path.join(os.path.dirname(out), "probe-addresses.json"), "w"), indent=2)
 os.umask(old)
-print(f"wrote {out}")
+print(f"wrote {out}: Cloudflare address proxies {[(t, a['port']) for t, a in addresses.items()]}")

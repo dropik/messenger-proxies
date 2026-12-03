@@ -84,12 +84,12 @@ client ──REALITY/xhttp (SNI = WHITELISTED_SNI)──▶ relay :443
   and taken back once the delay was gone.
 - **One Cloudflare IP doesn't mean one route:** from this datacenter, the same IP reaches
   Frankfurt, Amsterdam or Stockholm depending on the connection. The probe records which data
-  centre answers through each IP (`cloudflare_edge_*`). Every 5 minutes it also compares one
-  address from each of several other Cloudflare ranges with the pinned IPs (`cloudflare_range_*`:
-  connect, round trip to the exit, download of a cached file), to see whether some range stays
-  fast during the evening slowdowns that began around 2026-11-29 (20:40–23:40 MSK, RTT to
-  Cloudflare up to ~450 ms). From here, some ranges land in Moscow (connect ~30 ms, against
-  ~65–80 ms for the pinned IPs in Frankfurt/London).
+  centre answers through each address (`cloudflare_edge_*`). Its Xray client also has one proxy
+  per Cloudflare address (a copy of each `exit-cdn*` outbound), and sends real tunnel traffic
+  through each (`cloudflare_tunnel_*`): three small requests per address every minute, and from
+  17:00 to 01:00 MSK a 10 MB download through one address every 5 minutes, in turn (~1 GB a
+  day). A download that stops short of 10 MB is the evening stall. A cached-file test through
+  each address (tried first) showed nothing: the stall hits tunnels, not plain downloads.
 - **Sniffing** (`routeOnly`) reads the domain from TLS/QUIC so phone clients in TUN
   mode, which send only IPs, still match the YouTube rule.
 - **The CDN hostname is pinned** to the zone's IPs (`.env`), so the relay never sends
