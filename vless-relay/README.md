@@ -75,9 +75,26 @@ client ──REALITY/xhttp (SNI = WHITELISTED_SNI)──▶ relay :443
     addresses halves the share that stalls. Addresses in 104.18–104.26 and 162.159 serve the zone
     for a page or two, then freeze every tunnel from here, so they are unusable. Health checks
     are tiny requests and don't see these stalls; the spread is what helps.
-  - Fallback (when every outbound fails or answers in 1 s or more): `exit-cdn`, so traffic stays
-    on slow Cloudflare rather than going nowhere. Without a `fallbackTag`, Xray would use the
+  - Fallback (when every outbound fails or answers in 1 s or more): `fallback-cdn`, a copy of
+    `exit-cdn` outside the balancer's selector, so traffic stays on slow Cloudflare rather than
+    going nowhere. It is a separate outbound because steering (below) may take `exit-cdn` out of
+    the running Xray, and a `fallbackTag` naming a missing outbound would send traffic to the
     first outbound in the config, which is `direct`.
+- **Steering by user traffic** (`../monitoring/relay/steer/steer.py`, service
+  `monitoring-steer`): the balancer alone picks at random among every address that passes its
+  health checks, because `leastLoad` with `expected` equal to the number of outbounds keeps them
+  all. On the evening of 2026-12-04 that kept a quarter of new connections on an address with a
+  300 ms round trip (others 50–70 ms) for 2.5 hours. `steer.py` reads the kernel's TCP stats for
+  the relay's own connections to each address every 5 s, so it needs no probe traffic, and runs
+  all day. When an address shows a high round trip compared with the others, or connections
+  where the relay sent data and nothing came back, it takes that outbound out of the running
+  Xray through the API (`api` block, `127.0.0.1:10085` inside the container only). New
+  connections then avoid the address; open ones carry on. It puts the outbound back after
+  10 minutes, doubling the wait each time the address turns bad again soon after, up to 60.
+  It always keeps at least two addresses. Restarting Xray, or stopping the service, puts every
+  outbound back. Tested 2026-12-05 in a throwaway container and live: a removed outbound gets no
+  new connections at once, a download already on it runs to the end, and a re-added one is
+  picked again after the next health-check round.
 - **Health checks:** `burstObservatory` pings every `exit-*` and `mon-*` outbound once a
   minute. The balancers use `leastLoad` with `maxRTT` 1 s and `expected` set to the number of
   outbounds they cover: dead outbounds and ones answering in 1 s or more are skipped, and the

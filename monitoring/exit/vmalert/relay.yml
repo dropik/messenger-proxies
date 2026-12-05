@@ -66,12 +66,12 @@ groups:
         labels: { severity: critical }
         annotations: { summary: "Relay: every Cloudflare path failing health checks (no other CDN to fall back to)" }
 
-      # exit-cdn dials the zone's first IP, exit-cdn-2 the second; the balancer uses whichever works.
+      # One exit-cdn* outbound per Cloudflare address; the balancer uses whichever work.
       - alert: CloudflareAddressDown
         expr: min(xray_observatory_alive{host="relay", tag=~"exit-cdn.*"}) == 0 and max(xray_observatory_alive{host="relay", tag=~"exit-cdn.*"}) == 1
         for: 30m
         labels: { severity: warning }
-        annotations: { summary: "Relay: one of Cloudflare's two addresses failing health checks for 30+ minutes" }
+        annotations: { summary: "Relay: a Cloudflare address failing health checks for 30+ minutes" }
 
       # Connections to Cloudflare stuck with unacknowledged data (see the TCP panels).
       - alert: CloudflareConnectionsStuck
@@ -79,6 +79,14 @@ groups:
         for: 10m
         labels: { severity: warning }
         annotations: { summary: "Relay: connections to Cloudflare keep getting stuck (10+ minutes)" }
+
+      # steer.py writes every 5 s; while it is down the balancer is back to picking at random
+      # (its ExecStopPost puts every outbound back).
+      - alert: SteerStale
+        expr: time() - steer_last_run_timestamp_seconds{host="relay"} > 120
+        for: 5m
+        labels: { severity: warning }
+        annotations: { summary: "Relay: balancer steering (steer.py) not running" }
 
       # The classifier's labels are shown on dashboards only (see PHASE1.md) until checked
       # against real phones; only its own health alerts.

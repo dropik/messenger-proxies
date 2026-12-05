@@ -109,10 +109,43 @@
       }
     },
     {
+      "tag": "fallback-cdn",
+      "protocol": "vless",
+      "settings": {
+        "vnext": [
+          {
+            "address": "CDN_HOSTNAME",
+            "port": 443,
+            "users": [{ "id": "RELAY_UUID", "encryption": "none" }]
+          }
+        ]
+      },
+      "streamSettings": {
+        "network": "xhttp",
+        "security": "tls",
+        "tlsSettings": {
+          "serverName": "CDN_HOSTNAME",
+          "fingerprint": "chrome",
+          "alpn": ["h2"]
+        },
+        "xhttpSettings": {
+          "path": "/XHTTP_PATH",
+          "host": "CDN_HOSTNAME",
+          "mode": "stream-up",
+          "xmux": { "maxConcurrency": "2-4", "hMaxRequestTimes": "200-400", "hMaxReusableSecs": "600-900" }
+        }
+      }
+    },
+    {
       "tag": "block",
       "protocol": "blackhole"
     }
   ],
+  "api": {
+    "tag": "api",
+    "listen": "127.0.0.1:10085",
+    "services": ["HandlerService", "RoutingService"]
+  },
   "burstObservatory": {
     "subjectSelector": ["exit-"],
     "pingConfig": {
@@ -127,7 +160,7 @@
       {
         "tag": "rest",
         "selector": ["exit-cdn"],
-        "fallbackTag": "exit-cdn",
+        "fallbackTag": "fallback-cdn",
         "strategy": { "type": "leastLoad", "settings": { "expected": 2, "maxRTT": "1000ms" } }
       }
     ],

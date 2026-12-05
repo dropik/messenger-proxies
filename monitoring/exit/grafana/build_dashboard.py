@@ -219,6 +219,22 @@ timeseries("Tunnel per Cloudflare address: MB that arrived (of 10)", [
     desc=TUNNEL_DESC + " Under 10 = the download stalled before finishing (30 s limit).")
 nextrow(8)
 
+# ---------------------------------------------------------------- steering
+row("Steering by user traffic (steer.py on the relay, every 5 s)")
+STEER_DESC = ("From the kernel's TCP stats of the relay's own connections to each Cloudflare address "
+              "(users' traffic, no probes).")
+state_timeline("In the balancer", '1 - steer_excluded{host="relay"}', "{{addr}}", 0, 8, up="IN", down="OUT",
+               desc=STEER_DESC + " OUT = taken out of the running Xray because it looked bad; it comes back "
+               "after 10-60 min. In shadow mode (steer_mode 0) OUT only means it would have been.")
+timeseries("Round trip per address (median, last 60 s)", [
+    target('steer_rtt_ms{host="relay"}', "{{addr}}")], 8, 8, unit="ms", palette=True,
+    desc=STEER_DESC + " Bad when above 150 ms and twice the median of the other addresses.")
+timeseries("Connections waiting for an answer (share of samples, last 60 s)", [
+    target('steer_waiting_share{host="relay"}', "{{addr}}")], 16, 8, unit="percentunit", palette=True,
+    desc=STEER_DESC + " A waiting connection: the relay sent data and nothing came back for 3+ s. "
+         "Bad when 75% or more of the last 60 s of samples had one.")
+nextrow(8)
+
 # ---------------------------------------------------------------- traffic
 row("Traffic through the relay")
 PATHS = [("Cloudflare", CF_TAGS), ("Direct (from Russia)", 'direct')]

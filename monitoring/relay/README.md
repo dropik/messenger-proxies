@@ -9,6 +9,7 @@ Nothing is stored or reachable here. The relay has no host firewall, so everythi
 | node_exporter | host metrics plus the textfile metrics below (`127.0.0.1:9100`) |
 | collector (`../collector/collect.py`, timer every 30 s) | Xray traffic and path health (observatory), container state, log counts, totals of client connections on 443 |
 | probe (`mon-probe` container + `probe/probe.py`, every minute) | a real Xray client connects to the relay's public address and fetches pages as the forward and direct groups; a 10 MB speed test every 15 min; Cloudflare edges via each address every minute, and real tunnel traffic through each Cloudflare address (small requests every minute, a 10 MB download in turn every 5 min in the evening) |
+| steer (`steer/steer.py`, service `monitoring-steer`, every 5 s) | per Cloudflare address, the round trip and "sent, nothing came back" connections of the relay's own tunnel connections (users' traffic, no probes); takes a bad address's outbound out of the running Xray through its API and puts it back later (see [the relay README](../../vless-relay/README.md)) |
 
 ## Disconnect classifier (`classifier/`)
 
@@ -40,8 +41,9 @@ Secrets live in `/etc/monitoring/` (mode 600) and never in the repo:
 - `monitor-uuid`: copied from the exit
 - `probe-uuids.json`: created by the script
 - `probe-client.json`: created by `make-probe-client.py`, together with `probe-addresses.json`
-  (one local proxy port per Cloudflare address). Re-run it, then `docker restart mon-probe`,
-  whenever the relay's `exit-cdn*` outbounds change.
+  (one local proxy port per Cloudflare address). Re-run it, then `docker restart mon-probe`
+  and `systemctl restart monitoring-steer`, whenever the relay's `exit-cdn*` outbounds change.
+  `steer.py` reads the same file to know which address belongs to which outbound.
 
 ## Install
 
@@ -54,10 +56,13 @@ mv config.json.new config.json && docker compose up -d             # compose pub
 python3 ../monitoring/relay/make-probe-client.py config.json subscription/subs.json
 
 install -d /usr/local/lib/monitoring /var/lib/node_exporter/textfile /var/lib/monitoring
-install -m 755 ../monitoring/collector/collect.py ../monitoring/relay/probe/probe.py /usr/local/lib/monitoring/
+install -m 755 ../monitoring/collector/collect.py ../monitoring/relay/probe/probe.py \
+               ../monitoring/relay/steer/steer.py /usr/local/lib/monitoring/
 cp ../monitoring/relay/collect.env.example /etc/monitoring/collect.env
-install -m 644 ../monitoring/exit/systemd/monitoring-collect.* ../monitoring/relay/systemd/monitoring-probe.* /etc/systemd/system/
+install -m 644 ../monitoring/exit/systemd/monitoring-collect.* ../monitoring/relay/systemd/monitoring-probe.* \
+               ../monitoring/relay/systemd/monitoring-steer.service /etc/systemd/system/
 systemctl daemon-reload && systemctl enable --now monitoring-collect.timer monitoring-probe.timer
+systemctl enable --now monitoring-steer      # needs the api block in config.json; drop --act in the unit for shadow mode
 cd ../monitoring/relay && docker compose up -d
 ```
 

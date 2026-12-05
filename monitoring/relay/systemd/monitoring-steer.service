@@ -1,0 +1,15 @@
+[Unit]
+Description=Steer the relay's Cloudflare balancer by what users' traffic shows (steer.py)
+After=docker.service
+Wants=docker.service
+
+[Service]
+# Drop --act to run in shadow mode (metrics and "would exclude" log lines only).
+ExecStart=/usr/bin/python3 /usr/local/lib/monitoring/steer.py --act
+# Whatever happens to this service, every Cloudflare outbound goes back into the balancer.
+ExecStopPost=/usr/bin/python3 /usr/local/lib/monitoring/steer.py --restore
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
