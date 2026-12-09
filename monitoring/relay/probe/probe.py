@@ -27,8 +27,10 @@ TARGETS = {
         "telegram": "https://web.telegram.org/",
         "instagram": "https://www.instagram.com/",
     },
+    # Only a Russian site. Google from a Russian address is degraded on the Russian side (since
+    # 2026-12-07, 1-6% of connections have every packet after the TLS handshake dropped, from
+    # the relay host as much as through Xray), which says nothing about our direct path.
     "direct": {
-        "generate_204": "https://www.gstatic.com/generate_204",
         "yandex": "https://ya.ru/",
     },
 }

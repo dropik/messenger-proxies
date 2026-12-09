@@ -112,8 +112,8 @@ row("Is it working?")
 stat("Forward", 'min(probe_success{host="relay",group="forward",target="generate_204"})', 0, 3,
      mappings=updown_mappings("OK", "FAILING"),
      desc="Probe: a real Xray client on the relay fetches a test page as the forward group, every minute.")
-stat("Direct", 'min(probe_success{host="relay",group="direct",target="generate_204"})', 3, 3,
-     mappings=updown_mappings("OK", "FAILING"), desc="Probe as the direct group (exits in Russia).")
+stat("Direct", 'min(probe_success{host="relay",group="direct",target="yandex"})', 3, 3,
+     mappings=updown_mappings("OK", "FAILING"), desc="Probe as the direct group (exits in Russia): fetches ya.ru.")
 stat("Cloudflare", 'max(xray_observatory_alive{host="relay",tag=~"exit-cdn.*"})', 6, 3,
      mappings=updown_mappings(), desc="Relay health check through Cloudflare (UP if any of the four Cloudflare "
      "addresses works).")

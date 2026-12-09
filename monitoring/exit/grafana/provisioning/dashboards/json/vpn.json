@@ -150,7 +150,7 @@
    "type": "stat",
    "title": "Direct",
    "id": 3,
-   "description": "Probe as the direct group (exits in Russia).",
+   "description": "Probe as the direct group (exits in Russia): fetches ya.ru.",
    "datasource": {
     "type": "prometheus",
     "uid": "vm"
@@ -167,7 +167,7 @@
       "type": "prometheus",
       "uid": "vm"
      },
-     "expr": "min(probe_success{host=\"relay\",group=\"direct\",target=\"generate_204\"})",
+     "expr": "min(probe_success{host=\"relay\",group=\"direct\",target=\"yandex\"})",
      "legendFormat": "",
      "refId": "A",
      "instant": true,

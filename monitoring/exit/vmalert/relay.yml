@@ -2,11 +2,11 @@ groups:
   - name: relay
     rules:
       # For the users' channel (audience=users), not for the owner: one plain "VPN is down"
-      # when a real client can't get through (either group's probe fails) or the relay is
+      # when a real client can't get through (forward: Google test page, direct: ya.ru) or the relay is
       # unreachable. `for` and keep_firing_for keep blips and flapping out of the channel.
       - alert: VpnOutage
         expr: |
-          (min(max_over_time(probe_success{host="relay", target="generate_204"}[3m])) == 0)
+          (min(max_over_time(probe_success{host="relay", target=~"generate_204|yandex"}[3m])) == 0)
           or on() (count(absent_over_time(up{job="node", host="relay"}[5m])) > 0)
         for: 7m
         keep_firing_for: 5m
@@ -26,9 +26,9 @@ groups:
         annotations: { summary: "Relay probe: forward group cannot fetch a test page for 3+ minutes" }
 
       - alert: ProbeDirectFailing
-        expr: max_over_time(probe_success{group="direct", target="generate_204"}[3m]) == 0
+        expr: max_over_time(probe_success{group="direct", target="yandex"}[3m]) == 0
         labels: { severity: critical }
-        annotations: { summary: "Relay probe: direct group cannot fetch a test page for 3+ minutes" }
+        annotations: { summary: "Relay probe: direct group cannot fetch ya.ru for 3+ minutes" }
 
       - alert: ProbeTargetFailing
         expr: max_over_time(probe_success[15m]) == 0
