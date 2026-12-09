@@ -9,7 +9,7 @@ Nothing is stored or reachable here. The relay has no host firewall, so everythi
 | node_exporter | host metrics plus the textfile metrics below (`127.0.0.1:9100`) |
 | collector (`../collector/collect.py`, timer every 30 s) | Xray traffic and path health (observatory), container state, log counts, totals of client connections on 443 |
 | probe (`mon-probe` container + `probe/probe.py`, every minute) | a real Xray client connects to the relay's public address and fetches pages as the forward and direct groups; a 10 MB speed test every 15 min; Cloudflare edges via each address every minute, and real tunnel traffic through each Cloudflare address (small requests every minute, a 10 MB download in turn every 5 min in the evening) |
-| steer (`steer/steer.py`, service `monitoring-steer`, every 5 s) | per Cloudflare address, the round trip and "sent, nothing came back" connections of the relay's own tunnel connections (users' traffic, no probes); takes a bad address's outbound out of the running Xray through its API and puts it back later (see [the relay README](../../vless-relay/README.md)) |
+| steer (`steer/steer.py`, service `monitoring-steer`, every 5 s) | per Cloudflare address, the round trip and "sent, nothing came back" connections of the relay's own tunnel connections (users' traffic), plus the probe's per-address check; takes a bad address's outbound out of the running Xray through its API and puts it back later (see [the relay README](../../vless-relay/README.md)) |
 
 ## Disconnect classifier (`classifier/`)
 

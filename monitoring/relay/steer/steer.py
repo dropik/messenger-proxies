@@ -12,16 +12,28 @@ the signals come from the connections users are already using.
   rtt      median smoothed round trip of connections active in the last 10 s. High latency
            on one address, as on the evening of 2026-12-04, shows up here.
 
+It also reads the probe's per-address check (probe.py, once a minute: 3 small requests through
+each address on the probe's own connections, so it keeps measuring an address that is out of
+the balancer). No extra traffic: the probe runs anyway.
+
+  probe    the check failed or took more than --page-bad seconds (median of the 3 requests).
+
 An address is bad when, over the last 60 s, at least --wait-share of the samples had a waiting
 connection, or its RTT is above --rtt-floor and --rtt-ratio times the median of the other
-addresses. Bad for --confirm evaluations in a row -> excluded.
+addresses, for --confirm evaluations in a row; or when its probe check was bad --probe-bad-runs
+minutes in a row. If the probe check is bad on all but one address at once, the trouble is not
+about addresses (exit down, probe broken), and the probe signal is ignored.
 
 Shadow mode (the default) only reports what it would do. With --act it removes the excluded
 address's outbound from the running Xray through its API: new connections avoid it, open ones
-carry on. It adds the outbound back after a hold time (--hold minutes, doubled each time the
-address turns bad again within 30 minutes of coming back, up to --hold-max). It never leaves
-fewer than --min-keep outbounds in the balancer. When Xray restarts, every outbound is back
-from config.json, so the state resets.
+carry on. It puts the outbound back once the address has been out at least --min-out minutes and
+its probe check has been fine (all 3 requests, median under --page-good s) --probe-good-runs
+minutes in a row. On 2026-12-08 a fixed hold re-admitted two addresses while they were still
+failing and kept two others out 20 minutes after they had recovered. Without fresh probe results
+(probe not running), it falls back to a hold time (--hold minutes, doubled each time the address
+turns bad again within 30 minutes of coming back, up to --hold-max). It never leaves fewer than
+--min-keep outbounds in the balancer. When Xray restarts, every outbound is back from
+config.json, so the state resets.
 
 Writes node_exporter textfile metrics labelled by outbound tag. These are the relay's own
 connections to Cloudflare, so no client addresses are involved, and no Cloudflare address is
@@ -72,6 +84,8 @@ class Steer:
         self.recv = {t: 0 for t in self.tags}
         self.samples = {t: 0 for t in self.tags}
         self.wait_samples = {t: 0 for t in self.tags}
+        self.probe = {t: deque(maxlen=10) for t in self.tags}  # (ts, ok, median s), one per run
+        self.probe_ts = 0
         self.reset_state()
         self.api_errors = 0
 
@@ -82,7 +96,7 @@ class Steer:
 
     def reset_state(self):
         self.bad_run = {t: 0 for t in self.tags}
-        self.excluded = {}                  # tag -> readmit time
+        self.excluded = {}                  # tag -> (time taken out, hold-time fallback)
         self.hold = {t: self.a.hold for t in self.tags}
         self.back_at = {}                   # tag -> time it came back
         self.exclusions = getattr(self, "exclusions", {t: 0 for t in self.tags})
@@ -137,9 +151,45 @@ class Steer:
         self.prev = seen
         return now
 
+    def read_probe(self):
+        """Pick up a new run of the probe's per-address check from its textfile."""
+        try:
+            text = open(self.a.probe_file).read()
+        except OSError:
+            return
+        vals, ts = {}, 0
+        for line in text.splitlines():
+            if line.startswith("probe_last_run_timestamp_seconds "):
+                ts = int(float(line.split()[1]))
+            for name in ("cloudflare_tunnel_page_ok", "cloudflare_tunnel_page_seconds"):
+                if line.startswith(name + '{addr="'):
+                    tag = line[len(name) + 7:].split('"', 1)[0]
+                    vals.setdefault(tag, {})[name] = float(line.rsplit(None, 1)[1])
+        if ts <= self.probe_ts:
+            return
+        self.probe_ts = ts
+        for tag in self.tags:
+            v = vals.get(tag, {})
+            if len(v) == 2:
+                self.probe[tag].append((ts, v["cloudflare_tunnel_page_ok"], v["cloudflare_tunnel_page_seconds"]))
+
+    def probe_runs(self, tag, n, t0):
+        """The last n probe checks of this address, or None if there aren't n fresh ones."""
+        p = self.probe[tag]
+        if len(p) < n or t0 - p[-1][0] > 180:
+            return None
+        return list(p)[-n:]
+
+    def probe_bad(self, run):
+        return run[1] < 3 or run[2] > self.a.page_bad
+
+    def probe_good(self, run):
+        return run[1] >= 3 and run[2] <= self.a.page_good
+
     # ---------------------------------------------------------------- decisions
     def evaluate(self, now):
         t0 = time.time()
+        self.read_probe()
         for tag, s in now.items():
             if self.a.act and tag in self.excluded:
                 self.win[tag].clear()       # not carrying new traffic: nothing to judge
@@ -166,20 +216,38 @@ class Steer:
             b_rtt = (st["rtt"] is not None and ref is not None and st["rtt"] > self.a.rtt_floor
                      and st["rtt"] > self.a.rtt_ratio * ref)
             st["ref"] = ref
-            bad[tag] = (b_wait, b_rtt)
+            bad[tag] = [b_wait, b_rtt, False]
             self.bad_run[tag] = self.bad_run[tag] + 1 if (b_wait or b_rtt) else 0
+        # The probe's check: bad several runs in a row. If it is bad on all but one address at
+        # once, the trouble is elsewhere (exit, probe) and says nothing about addresses.
+        pbad = {}
+        for tag in self.tags:
+            runs = self.probe_runs(tag, self.a.probe_bad_runs, t0)
+            pbad[tag] = bool(runs) and all(self.probe_bad(r) for r in runs)
+        if sum(pbad.values()) >= len(self.tags) - 1:
+            pbad = {t: False for t in self.tags}
+        for tag in self.tags:
+            bad[tag][2] = pbad[tag]
+            st = stats[tag]
+            st["probe"] = self.probe[tag][-1][2] if self.probe[tag] else None
 
-        # Re-admit after the hold time.
-        for tag, until in list(self.excluded.items()):
-            if t0 >= until:
-                if self.apply("add", tag):
-                    del self.excluded[tag]
-                    self.back_at[tag] = t0
-                    self.bad_run[tag] = 0
-                    self.win[tag].clear()
+        # Re-admit: once out for min_out minutes and the probe check has been fine for a few
+        # runs; without fresh probe results, after the hold time.
+        for tag, (since, until) in list(self.excluded.items()):
+            runs = self.probe_runs(tag, self.a.probe_good_runs, t0)
+            if runs is not None:
+                ready = t0 - since >= self.a.min_out * 60 and all(self.probe_good(r) for r in runs)
+            else:
+                ready = t0 >= until
+            if ready and self.apply("add", tag):
+                del self.excluded[tag]
+                self.back_at[tag] = t0
+                self.bad_run[tag] = 0
+                self.win[tag].clear()
         # Exclude, worst first, keeping at least min_keep.
-        cands = [t for t in self.tags if t not in self.excluded and self.bad_run[t] >= self.a.confirm]
-        cands.sort(key=lambda t: (-stats[t]["share"], -(stats[t]["rtt"] or 0)))
+        cands = [t for t in self.tags if t not in self.excluded
+                 and (self.bad_run[t] >= self.a.confirm or pbad[t])]
+        cands.sort(key=lambda t: (-pbad[t], -stats[t]["share"], -(stats[t]["rtt"] or 0)))
         for tag in cands:
             if len(self.tags) - len(self.excluded) <= self.a.min_keep:
                 break
@@ -189,11 +257,11 @@ class Steer:
             elif back and t0 - back > 7200:
                 self.hold[tag] = self.a.hold
             if self.apply("remove", tag):
-                self.excluded[tag] = t0 + self.hold[tag] * 60
+                self.excluded[tag] = (t0, t0 + self.hold[tag] * 60)
                 self.exclusions[tag] += 1
-                why = "+".join(n for n, b in zip(("waiting", "rtt"), bad[tag]) if b)
-                print(f"{'excluding' if self.a.act else 'would exclude'} {tag} ({why}) for "
-                      f"{self.hold[tag]} min", flush=True)
+                why = "+".join(n for n, b in zip(("waiting", "rtt", "probe"), bad[tag]) if b)
+                print(f"{'excluding' if self.a.act else 'would exclude'} {tag} ({why}); back once "
+                      f"the probe check is fine (fallback: {self.hold[tag]} min)", flush=True)
         return stats, bad
 
     def apply(self, action, tag):
@@ -266,6 +334,7 @@ class Steer:
                 "counter", addr=tag)
             add("steer_bad", int(bad[tag][0]), "Address judged bad right now", addr=tag, signal="waiting")
             add("steer_bad", int(bad[tag][1]), "Address judged bad right now", addr=tag, signal="rtt")
+            add("steer_bad", int(bad[tag][2]), "Address judged bad right now", addr=tag, signal="probe")
             add("steer_excluded", int(tag in self.excluded),
                 "Taken out of the balancer (in shadow mode: would be)", addr=tag)
             add("steer_exclusions_total", self.exclusions[tag], "Times taken out", "counter", addr=tag)
@@ -279,7 +348,8 @@ class Steer:
     def dump(self, now, stats, bad):
         print(time.strftime("%H:%M:%S"), " | ".join(
             f"{t}: conns {now[t]['conns']} active {now[t]['active']} waiting {now[t]['waiting']} "
-            f"share {stats[t]['share']:.2f} rtt {stats[t]['rtt'] if stats[t]['rtt'] is None else round(stats[t]['rtt'])}"
+            f"share {stats[t]['share']:.2f} rtt {stats[t]['rtt'] if stats[t]['rtt'] is None else round(stats[t]['rtt'])} "
+            f"probe {stats[t]['probe']}"
             f"{' BAD' if any(bad[t]) else ''}{' OUT' if t in self.excluded else ''}"
             for t in self.tags), flush=True)
 
@@ -297,8 +367,15 @@ def main():
     p.add_argument("--rtt-ratio", type=float, default=2.0)
     p.add_argument("--confirm", type=int, default=3, help="bad evaluations in a row before excluding")
     p.add_argument("--min-keep", type=int, default=2)
-    p.add_argument("--hold", type=int, default=10, help="minutes out before trying again")
+    p.add_argument("--hold", type=int, default=10,
+                   help="minutes out before trying again, when there are no fresh probe results")
     p.add_argument("--hold-max", type=int, default=60)
+    p.add_argument("--probe-file", default="/var/lib/node_exporter/textfile/probe.prom")
+    p.add_argument("--page-bad", type=float, default=1.0, help="probe check slower than this (s) is bad")
+    p.add_argument("--page-good", type=float, default=0.5, help="probe check at most this (s) is fine")
+    p.add_argument("--probe-bad-runs", type=int, default=2, help="bad probe checks in a row to exclude")
+    p.add_argument("--probe-good-runs", type=int, default=3, help="fine probe checks in a row to re-admit")
+    p.add_argument("--min-out", type=int, default=5, help="minutes an excluded address stays out at least")
     p.add_argument("--dump", action="store_true", help="print each sample (tags only)")
     p.add_argument("--count", type=int, default=0, help="stop after N samples (testing)")
     p.add_argument("--restore", action="store_true",

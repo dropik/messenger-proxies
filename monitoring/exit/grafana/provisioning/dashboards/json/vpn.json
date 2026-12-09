@@ -1748,7 +1748,7 @@
    "type": "state-timeline",
    "title": "In the balancer",
    "id": 26,
-   "description": "From the kernel's TCP stats of the relay's own connections to each Cloudflare address (users' traffic, no probes). OUT = taken out of the running Xray because it looked bad; it comes back after 10-60 min. In shadow mode (steer_mode 0) OUT only means it would have been.",
+   "description": "From the kernel's TCP stats of the relay's own connections to each Cloudflare address (users' traffic) and the probe's per-address check. OUT = taken out of the running Xray because it looked bad (high round trip, no answers, or two failed or slow probe checks); it comes back after at least 5 min, once the probe's check through it has been fine 3 minutes in a row. In shadow mode (steer_mode 0) OUT only means it would have been.",
    "datasource": {
     "type": "prometheus",
     "uid": "vm"
@@ -1842,7 +1842,7 @@
    "type": "timeseries",
    "title": "Round trip per address (median, last 60 s)",
    "id": 27,
-   "description": "From the kernel's TCP stats of the relay's own connections to each Cloudflare address (users' traffic, no probes). Bad when above 150 ms and twice the median of the other addresses.",
+   "description": "From the kernel's TCP stats of the relay's own connections to each Cloudflare address (users' traffic) and the probe's per-address check. Bad when above 150 ms and twice the median of the other addresses.",
    "datasource": {
     "type": "prometheus",
     "uid": "vm"
@@ -1906,7 +1906,7 @@
    "type": "timeseries",
    "title": "Connections waiting for an answer (share of samples, last 60 s)",
    "id": 28,
-   "description": "From the kernel's TCP stats of the relay's own connections to each Cloudflare address (users' traffic, no probes). A waiting connection: the relay sent data and nothing came back for 3+ s. Bad when 75% or more of the last 60 s of samples had one.",
+   "description": "From the kernel's TCP stats of the relay's own connections to each Cloudflare address (users' traffic) and the probe's per-address check. A waiting connection: the relay sent data and nothing came back for 3+ s. Bad when 75% or more of the last 60 s of samples had one.",
    "datasource": {
     "type": "prometheus",
     "uid": "vm"

@@ -86,15 +86,21 @@ client ──REALITY/xhttp (SNI = WHITELISTED_SNI)──▶ relay :443
   all. On the evening of 2026-12-04 that kept a quarter of new connections on an address with a
   300 ms round trip (others 50–70 ms) for 2.5 hours. `steer.py` reads the kernel's TCP stats for
   the relay's own connections to each address every 5 s, so it needs no probe traffic, and runs
-  all day. When an address shows a high round trip compared with the others, or connections
-  where the relay sent data and nothing came back, it takes that outbound out of the running
-  Xray through the API (`api` block, `127.0.0.1:10085` inside the container only). New
-  connections then avoid the address; open ones carry on. It puts the outbound back after
-  10 minutes, doubling the wait each time the address turns bad again soon after, up to 60.
-  It always keeps at least two addresses. Restarting Xray, or stopping the service, puts every
-  outbound back. Tested 2026-12-05 in a throwaway container and live: a removed outbound gets no
-  new connections at once, a download already on it runs to the end, and a re-added one is
-  picked again after the next health-check round.
+  all day. It also reads the probe's per-address check (3 small requests through each address
+  every minute, on the probe's own connections), which keeps measuring an address that is out.
+  When an address shows a high round trip compared with the others, connections where the relay
+  sent data and nothing came back, or two failed or slow (over 1 s) probe checks in a row, it
+  takes that outbound out of the running Xray through the API (`api` block, `127.0.0.1:10085`
+  inside the container only). New connections then avoid the address; open ones carry on. It
+  puts the outbound back once the address has been out 5 minutes and its probe check has been
+  fine three minutes in a row (a fixed 10-60 minute hold only when probe results are missing).
+  On 2026-12-08, the first bad evening with steering, the fixed hold it used then re-admitted
+  two addresses while they were still failing and kept two others out 20 minutes after they
+  had recovered; replayed with the probe rule, both mistakes go away. It always keeps at least
+  two addresses. Restarting Xray, or stopping the service, puts every outbound back. Tested
+  2026-12-05 in a throwaway container and live: a removed outbound gets no new connections at
+  once, a download already on it runs to the end, and a re-added one is picked again after the
+  next health-check round.
 - **Health checks:** `burstObservatory` pings every `exit-*` and `mon-*` outbound once a
   minute. The balancers use `leastLoad` with `maxRTT` 1 s and `expected` set to the number of
   outbounds they cover: dead outbounds and ones answering in 1 s or more are skipped, and the

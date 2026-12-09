@@ -222,10 +222,12 @@ nextrow(8)
 # ---------------------------------------------------------------- steering
 row("Steering by user traffic (steer.py on the relay, every 5 s)")
 STEER_DESC = ("From the kernel's TCP stats of the relay's own connections to each Cloudflare address "
-              "(users' traffic, no probes).")
+              "(users' traffic) and the probe's per-address check.")
 state_timeline("In the balancer", '1 - steer_excluded{host="relay"}', "{{addr}}", 0, 8, up="IN", down="OUT",
-               desc=STEER_DESC + " OUT = taken out of the running Xray because it looked bad; it comes back "
-               "after 10-60 min. In shadow mode (steer_mode 0) OUT only means it would have been.")
+               desc=STEER_DESC + " OUT = taken out of the running Xray because it looked bad (high round trip, "
+               "no answers, or two failed or slow probe checks); it comes back after at least 5 min, once "
+               "the probe's check through it has been fine 3 minutes in a row. In shadow mode (steer_mode 0) "
+               "OUT only means it would have been.")
 timeseries("Round trip per address (median, last 60 s)", [
     target('steer_rtt_ms{host="relay"}', "{{addr}}")], 8, 8, unit="ms", palette=True,
     desc=STEER_DESC + " Bad when above 150 ms and twice the median of the other addresses.")
