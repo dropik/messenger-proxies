@@ -97,7 +97,9 @@ client ──REALITY/xhttp (SNI = WHITELISTED_SNI)──▶ relay :443
   On 2026-12-08, the first bad evening with steering, the fixed hold it used then re-admitted
   two addresses while they were still failing and kept two others out 20 minutes after they
   had recovered; replayed with the probe rule, both mistakes go away. It always keeps at least
-  two addresses. Restarting Xray, or stopping the service, puts every outbound back. Tested
+  two addresses; at that minimum, an address whose probe checks are failing is swapped for
+  an excluded one whose probe checks are fine (2026-12-09: a failing address stayed in for 4
+  minutes because the two others were out). Restarting Xray, or stopping the service, puts every outbound back. Tested
   2026-12-05 in a throwaway container and live: a removed outbound gets no new connections at
   once, a download already on it runs to the end, and a re-added one is picked again after the
   next health-check round.

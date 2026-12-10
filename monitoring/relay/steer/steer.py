@@ -32,8 +32,9 @@ minutes in a row. On 2026-12-08 a fixed hold re-admitted two addresses while the
 failing and kept two others out 20 minutes after they had recovered. Without fresh probe results
 (probe not running), it falls back to a hold time (--hold minutes, doubled each time the address
 turns bad again within 30 minutes of coming back, up to --hold-max). It never leaves fewer than
---min-keep outbounds in the balancer. When Xray restarts, every outbound is back from
-config.json, so the state resets.
+--min-keep outbounds in the balancer; at that minimum, an address the probe confirms bad is
+swapped for an excluded one whose probe check is fine now. When Xray restarts, every outbound is
+back from config.json, so the state resets.
 
 Writes node_exporter textfile metrics labelled by outbound tag. These are the relay's own
 connections to Cloudflare, so no client addresses are involved, and no Cloudflare address is
@@ -240,17 +241,21 @@ class Steer:
             else:
                 ready = t0 >= until
             if ready and self.apply("add", tag):
-                del self.excluded[tag]
-                self.back_at[tag] = t0
-                self.bad_run[tag] = 0
-                self.win[tag].clear()
+                self.readmitted(tag, t0)
         # Exclude, worst first, keeping at least min_keep.
         cands = [t for t in self.tags if t not in self.excluded
                  and (self.bad_run[t] >= self.a.confirm or pbad[t])]
         cands.sort(key=lambda t: (-pbad[t], -stats[t]["share"], -(stats[t]["rtt"] or 0)))
         for tag in cands:
             if len(self.tags) - len(self.excluded) <= self.a.min_keep:
-                break
+                # At the minimum. If the probe confirms this address is bad and an excluded one
+                # checks fine now, swap them. On 2026-12-09 an address with 1.5-2.5 s probe checks
+                # stayed in for 4 minutes while one that checked fine was out on the RTT signal.
+                swap = self.swap_candidate(t0) if pbad[tag] else None
+                if swap is None or not self.apply("add", swap):
+                    break
+                print(f"{'swapping in' if self.a.act else 'would swap in'} {swap} for {tag}", flush=True)
+                self.readmitted(swap, t0)
             back = self.back_at.get(tag)
             if back and t0 - back < 1800:
                 self.hold[tag] = min(self.hold[tag] * 2, self.a.hold_max)
@@ -263,6 +268,23 @@ class Steer:
                 print(f"{'excluding' if self.a.act else 'would exclude'} {tag} ({why}); back once "
                       f"the probe check is fine (fallback: {self.hold[tag]} min)", flush=True)
         return stats, bad
+
+    def readmitted(self, tag, t0):
+        del self.excluded[tag]
+        self.back_at[tag] = t0
+        self.bad_run[tag] = 0
+        self.win[tag].clear()
+
+    def swap_candidate(self, t0):
+        """An excluded address whose last --probe-good-runs probe checks were all fine, fastest
+        first; None if there is none. --min-out does not apply: the swap is for a worse one."""
+        best = None
+        for tag in self.excluded:
+            runs = self.probe_runs(tag, self.a.probe_good_runs, t0)
+            if runs and all(self.probe_good(r) for r in runs):
+                if best is None or runs[-1][2] < best[1]:
+                    best = (tag, runs[-1][2])
+        return best and best[0]
 
     def apply(self, action, tag):
         if not self.a.act:
