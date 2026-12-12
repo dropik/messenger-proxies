@@ -6,7 +6,8 @@ Adds:
   127.0.0.1 only)
 - "monitor-in": a localhost-only HTTP proxy inbound (port 10809) that vmagent uses to push
   metrics. It goes out via mon-cdn* (Cloudflare, one copy of each exit-cdn* outbound), as the
-  exit's monitoring user; mon-cdn is the fallback when all of them answer slowly.
+  exit's monitoring user; mon-cdn is the fallback when all of them answer slowly. Re-run
+  whenever the exit-cdn* outbounds change, so every Cloudflare address has a twin.
 - probe users: probe@relay (routed like forward) and probe-direct@relay (routed like direct)
 - TCP keepalive on the client inbound: detect vanished clients in about 2 minutes
 - private destinations (geoip:private, geosite:private) blocked for client traffic

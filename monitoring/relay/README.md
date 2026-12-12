@@ -32,7 +32,7 @@ in `../PHASE1.md`. The labels are for dashboards only until real phones are chec
 ## Relay Xray changes (`xray-monitoring.py`, idempotent)
 
 - **Stats and metrics endpoint:** `0.0.0.0:11111` in the container, published on `127.0.0.1`.
-- **`monitor-in`:** an HTTP proxy inbound on `10809`, published on `127.0.0.1`. It goes out via `mon-cdn` and `mon-cdn-2` (Cloudflare, one per pinned IP), as the exit's `monitor@cdn` user. The exit sends that user's requests for the host `victoriametrics` to VictoriaMetrics.
+- **`monitor-in`:** an HTTP proxy inbound on `10809`, published on `127.0.0.1`. It goes out via `mon-cdn*`, one copy of each `exit-cdn*` outbound (so one per Cloudflare address), as the exit's `monitor@cdn` user, through a balancer that drops the addresses Xray's health check finds dead. The exit sends that user's requests for the host `victoriametrics` to VictoriaMetrics. Until 2026-12-12 it had copies of only the first two addresses: on 2026-12-11 those two failed for 3 minutes while users carried on through another one, and the late metrics raised stale-data warnings. Steering does not touch the `mon-cdn*` outbounds; vmagent buffers and resends, so a minute's delay loses nothing.
 - **Probe users:** `probe@relay` (routed like forward) and `probe-direct@relay` (routed like direct). They aren't in the subscriptions.
 - **TCP keepalive on client connections:** 60 s idle, 20 s interval, 120 s user timeout. A vanished client is closed in about 2 minutes instead of never.
 - **Private destinations blocked for client traffic:** a second layer on top of freedom's default policy.
@@ -43,6 +43,8 @@ Secrets live in `/etc/monitoring/` (mode 600) and never in the repo:
 - `probe-client.json`: created by `make-probe-client.py`, together with `probe-addresses.json`
   (one local proxy port per Cloudflare address). Re-run it, then `docker restart mon-probe`
   and `systemctl restart monitoring-steer`, whenever the relay's `exit-cdn*` outbounds change.
+  Re-run `xray-monitoring.py` then too, so `mon-cdn*` covers every address. New `mon-cdn*`
+  outbounds can be added to the running Xray with `xray api ado` instead of a restart.
   `steer.py` reads the same file to know which address belongs to which outbound.
 
 ## Install
