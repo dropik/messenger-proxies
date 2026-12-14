@@ -26,6 +26,15 @@ Nothing is stored or reachable here. The relay has no host firewall, so everythi
 Only totals are written (`classifier.prom`). The probe's own address is excluded via
 `/etc/monitoring/classifier.env`.
 
+**Self-check:** once a minute its per-address counts are compared with the kernel's list of
+established connections (`ss` in the container). An address that disagrees in two checks in a
+row, with no event for it in between, is set to the kernel's count. Before this was added, the
+"clients connected" number crept up over three weeks of uninterrupted running (about 3 to
+10–12, while about 6 people use the relay), and dropped back when the classifier restarted on
+2026-12-13. That looked like users disappearing. `classifier_kernel_addresses_connected` is the
+kernel's count, and `classifier_resync_corrections_total{direction="stale"|"missing"}` shows
+how often the event stream missed an end or a start.
+
 **Accuracy:** `lab.sh` runs a controlled client through known disconnects. The results are
 in `../PHASE1.md`. The labels are for dashboards only until real phones are checked.
 

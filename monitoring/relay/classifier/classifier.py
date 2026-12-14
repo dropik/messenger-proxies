@@ -30,6 +30,14 @@ moved --client-bytes (both directions, all its connections) or held a connection
 closes idle connections after 75 s. Other addresses' episodes only increase
 classifier_nonclient_episodes_total.
 
+Self-check: once a minute the per-address counts are compared with the kernel's own list of
+established connections (ss in the container). Until 2026-12-13 the count of connected clients
+crept up over weeks (about 3 to 10-12 while about 6 people use the relay) and fell back when the
+classifier restarted: some connection ends were presumably never seen. An address is corrected
+only when it disagrees with the kernel in two checks in a row with no event for it in between,
+so connections opening or closing during a check are left alone. Corrections are counted in
+classifier_resync_corrections_total; classifier_kernel_addresses_connected is the kernel's count.
+
 Privacy:
 - Client addresses exist only in this process's memory, keyed by HMAC with a random key
   per run, and are dropped once their episode is decided.
@@ -98,22 +106,73 @@ nonclient = 0
 rst_ttl = {}                            # sk -> ttl of the reset that is about to end it
 closed = {}                             # sk -> (time, end record) for late resets after a FIN
 flow_ends = Counter()
+last_event = {}                         # client key -> time of its last open/end event
+suspect = {}                            # client key -> kernel count it disagreed with last check
+corrections = Counter()                 # "stale" / "missing" connections corrected by resync
+kernel_addresses = 0
+prev_check = 0.0
+RESYNC = 60.0
 episodes = Counter()
 resumed = Counter()
 ttl_checked = ttl_mismatch = 0
 
 
-def seed():
+def kernel_counts():
+    """Established connections per client key, from the kernel; None if it can't be read."""
     pid = subprocess.run(["docker", "inspect", "-f", "{{.State.Pid}}", a.container],
                          capture_output=True, text=True).stdout.strip()
+    if not pid or pid == "0":
+        return None
     r = subprocess.run(["nsenter", "-t", pid, "-n", "ss", "-Htn", "state", "established",
                         "( sport = :443 )"], capture_output=True, text=True)
+    if r.returncode != 0:
+        return None
+    counts = Counter()
     for line in r.stdout.splitlines():
-        peer = line.split()[3].rsplit(":", 1)[0].strip("[]")
-        addr = norm(peer)
+        try:
+            addr = norm(line.split()[3].rsplit(":", 1)[0].strip("[]"))
+        except (ValueError, IndexError):
+            continue
         if addr not in EXCLUDE:
-            open_count[key(addr)] += 1
-            seeded.add(key(addr))
+            counts[key(addr)] += 1
+    return counts
+
+
+def seed():
+    for k, n in (kernel_counts() or {}).items():
+        open_count[k] += n
+        seeded.add(k)
+
+
+def resync():
+    """Correct open_count where it disagreed with the kernel twice, with no event in between."""
+    global kernel_addresses, prev_check
+    t0 = time.time()
+    real = kernel_counts()
+    if real is None:
+        return
+    with lock:
+        kernel_addresses = len(real)
+        now_off = {}
+        for k in set(real) | {k for k, v in open_count.items() if v > 0}:
+            if open_count.get(k, 0) != real.get(k, 0):
+                now_off[k] = real.get(k, 0)
+        for k, n in now_off.items():
+            if suspect.get(k) != n or last_event.get(k, 0) >= prev_check:
+                continue
+            have = open_count.get(k, 0)
+            corrections["stale" if have > n else "missing"] += abs(have - n)
+            if n == 0:                  # its last close was never seen: drop it quietly
+                for d in (open_count, sess_bytes, longest, ends):
+                    d.pop(k, None)
+                seeded.discard(k)
+                pending.pop(k, None)
+            else:
+                open_count[k] = n
+                pending.pop(k, None)
+        suspect.clear()
+        suspect.update(now_off)
+        prev_check = t0
 
 
 def is_client(k, t):
@@ -157,6 +216,7 @@ def handle(parts):
         k = key(addr)
         sk_flow[sk] = (k, syn_ttl.pop((addr, port), None), t)
         open_count[k] += 1
+        last_event[k] = t
         pending.pop(k, None)               # came back within GRACE: churn, not an episode
         if k in recent and t - recent[k][0] < RESUME:
             resumed[recent.pop(k)[1]] += 1
@@ -182,6 +242,7 @@ def handle(parts):
         if addr in EXCLUDE:
             return
         k = key(addr)
+        last_event[k] = t
         flow = sk_flow.pop(sk, None)
         rttl = rst_ttl.pop(sk, None)
         nbytes = int(parts[10]) + int(parts[11]) if len(parts) > 11 else 0
@@ -251,6 +312,8 @@ def decide():
             seeded.discard(k)
         for k in [k for k, (t0, _) in recent.items() if t - t0 > RESUME]:
             del recent[k]
+        for k in [k for k, t1 in last_event.items() if t - t1 > 3 * RESYNC and open_count.get(k, 0) == 0]:
+            del last_event[k]
 
 
 def write():
@@ -268,7 +331,11 @@ def write():
                   f"classifier_nonclient_episodes_total {nonclient}",
                   f"classifier_clients_connected {sum(1 for k in connected if is_client(k, t))}",
                   f"classifier_addresses_connected {len(connected)}",
-                  f"classifier_last_update_timestamp_seconds {int(time.time())}"]
+                  f"classifier_kernel_addresses_connected {kernel_addresses}",
+                  "# TYPE classifier_resync_corrections_total counter"]
+        lines += [f'classifier_resync_corrections_total{{direction="{d}"}} {corrections[d]}'
+                  for d in ("stale", "missing")]
+        lines += [f"classifier_last_update_timestamp_seconds {int(time.time())}"]
     fd, tmp = tempfile.mkstemp(dir=os.path.dirname(a.out), prefix=".tmp-")
     with os.fdopen(fd, "w") as f:
         f.write("\n".join(lines) + "\n")
@@ -277,8 +344,12 @@ def write():
 
 
 def ticker():
+    last = time.time()
     while True:
         time.sleep(5)
+        if time.time() - last >= RESYNC:
+            last = time.time()
+            resync()
         decide()
         write()
 
