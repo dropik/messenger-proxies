@@ -48,7 +48,9 @@ It also has to join the `monitoring` network at `10.213.0.20` (see `vless-exit/d
 
 Alerts go to a Telegram bot: critical ones with sound, warnings silently, each with a
 "resolved" follow-up. Events (rules labelled `type: event`: a container restart, a reboot)
-are sent once, silently, with no follow-up. The message format is `alertmanager/telegram.tmpl`.
+are sent once, silently, with no follow-up. So are standing reminders (rules labelled
+`notify: once`: a pending reboot): one message when they start, and another only if they
+resolve and start again. The message format is `alertmanager/telegram.tmpl`.
 
 ### Users' channel
 

@@ -72,6 +72,7 @@ services:
     command:
       - --config.file=/etc/alertmanager/alertmanager.yml
       - --storage.path=/alertmanager
+      - --data.retention=2160h       # >= the longest repeat_interval in alertmanager.yml
       - --cluster.listen-address=
     volumes:
       - ./alertmanager:/etc/alertmanager:ro

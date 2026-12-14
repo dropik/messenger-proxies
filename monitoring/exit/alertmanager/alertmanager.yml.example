@@ -40,6 +40,13 @@ route:
     - matchers: [ 'type="event"' ]
       receiver: telegram-event
       group_by: [ '...' ]
+    # Standing reminders (notify="once", e.g. a pending reboot): one silent message when one
+    # starts, nothing more until it has resolved and comes back, and no "resolved" message.
+    # repeat_interval only works up to --data.retention (docker-compose.yml): the notification
+    # log forgets a sent alert after that and would send it again.
+    - matchers: [ 'notify="once"' ]
+      receiver: telegram-event
+      repeat_interval: 2160h
     - matchers: [ 'severity="warning"' ]
       receiver: telegram-quiet
 

@@ -48,9 +48,12 @@ groups:
 
       # unattended-upgrades installs security updates but never reboots; a new kernel creates
       # /var/run/reboot-required. Rebooting the relay drops every client for about a minute.
+      # notify=once: one message per pending reboot, not a reminder every few hours.
+      # keep_firing_for: a gap in the data must not end it and send it again.
       - alert: HostRebootRequired
         expr: time() - file_mtime_seconds{name="reboot_required"} > 2 * 86400
-        labels: { severity: warning }
+        keep_firing_for: 1h
+        labels: { severity: warning, notify: once }
         annotations: { summary: "{{ $labels.host }}: updates installed 2+ days ago wait for a reboot" }
 
       - alert: CertificateExpiring
