@@ -630,7 +630,7 @@
    "type": "state-timeline",
    "title": "Path health",
    "id": 10,
-   "description": "exit-cdn / exit-cdn-2 = Cloudflare via the zone's two pinned IPs, exit-cdn-3 via 188.114.98.1, exit-cdn-4 via 188.114.96.1, mon-* = the monitoring push paths (until 2026-12-03, YouTube had its own yt-cf-* outbounds).",
+   "description": "exit-cdn / exit-cdn-2 = Cloudflare via the zone's two pinned IPs, exit-cdn-3 via a second address in pinned IP 1's /24 (188.114.98.1 until 2026-12-15), exit-cdn-4 via 188.114.96.1, mon-* = the monitoring push paths (until 2026-12-03, YouTube had its own yt-cf-* outbounds).",
    "datasource": {
     "type": "prometheus",
     "uid": "vm"
@@ -1186,7 +1186,7 @@
    "type": "timeseries",
    "title": "Stuck connections",
    "id": 17,
-   "description": "cloudflare-1..4: the relay's connections to each Cloudflare address (1/2 = pinned IPs, 3 = 188.114.98.1, 4 = 188.114.96.1). from-cdns: the exit's connections from Cloudflare. Stuck = sent data unacknowledged for 2+ s.",
+   "description": "cloudflare-1..4: the relay's connections to each Cloudflare address (1/2 = pinned IPs, 3 = a second address in pinned IP 1's /24, 188.114.98.1 until 2026-12-15, 4 = 188.114.96.1). from-cdns: the exit's connections from Cloudflare. Stuck = sent data unacknowledged for 2+ s.",
    "datasource": {
     "type": "prometheus",
     "uid": "vm"
@@ -1543,7 +1543,7 @@
    "type": "timeseries",
    "title": "Tunnel per Cloudflare address: small requests",
    "id": 22,
-   "description": "The probe's own Xray client sends real tunnel traffic through each Cloudflare address, on its own connections (exit-cdn/-2 = pinned IPs, -3 = 188.114.98.1, -4 = 188.114.96.1). On bad evenings one address at a time stops dead after 3-8 MB for a few minutes while the others stay fast; small requests and health checks often still pass. Here: median of 3 requests per address, every minute (failures count as 10 s).",
+   "description": "The probe's own Xray client sends real tunnel traffic through each Cloudflare address, on its own connections (exit-cdn/-2 = pinned IPs, -3 = a second address in pinned IP 1's /24, -4 = 188.114.96.1). On bad evenings one address at a time stops dead after 3-8 MB for a few minutes while the others stay fast; small requests and health checks often still pass. Here: median of 3 requests per address, every minute (failures count as 10 s).",
    "datasource": {
     "type": "prometheus",
     "uid": "vm"
@@ -1607,7 +1607,7 @@
    "type": "timeseries",
    "title": "Tunnel per Cloudflare address: 10 MB download",
    "id": 23,
-   "description": "The probe's own Xray client sends real tunnel traffic through each Cloudflare address, on its own connections (exit-cdn/-2 = pinned IPs, -3 = 188.114.98.1, -4 = 188.114.96.1). On bad evenings one address at a time stops dead after 3-8 MB for a few minutes while the others stay fast; small requests and health checks often still pass. Here: 17:00-01:00 MSK, every 5 minutes one address in turn (each about every 20 minutes); the line holds the last result.",
+   "description": "The probe's own Xray client sends real tunnel traffic through each Cloudflare address, on its own connections (exit-cdn/-2 = pinned IPs, -3 = a second address in pinned IP 1's /24, -4 = 188.114.96.1). On bad evenings one address at a time stops dead after 3-8 MB for a few minutes while the others stay fast; small requests and health checks often still pass. Here: 17:00-01:00 MSK, every 5 minutes one address in turn (each about every 20 minutes); the line holds the last result.",
    "datasource": {
     "type": "prometheus",
     "uid": "vm"
@@ -1671,7 +1671,7 @@
    "type": "timeseries",
    "title": "Tunnel per Cloudflare address: MB that arrived (of 10)",
    "id": 24,
-   "description": "The probe's own Xray client sends real tunnel traffic through each Cloudflare address, on its own connections (exit-cdn/-2 = pinned IPs, -3 = 188.114.98.1, -4 = 188.114.96.1). On bad evenings one address at a time stops dead after 3-8 MB for a few minutes while the others stay fast; small requests and health checks often still pass. Under 10 = the download stalled before finishing (30 s limit).",
+   "description": "The probe's own Xray client sends real tunnel traffic through each Cloudflare address, on its own connections (exit-cdn/-2 = pinned IPs, -3 = a second address in pinned IP 1's /24, -4 = 188.114.96.1). On bad evenings one address at a time stops dead after 3-8 MB for a few minutes while the others stay fast; small requests and health checks often still pass. Under 10 = the download stalled before finishing (30 s limit).",
    "datasource": {
     "type": "prometheus",
     "uid": "vm"

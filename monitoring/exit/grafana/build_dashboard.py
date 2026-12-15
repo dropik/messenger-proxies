@@ -140,7 +140,7 @@ nextrow(4)
 row("Paths (health checks from the relay, every minute)")
 state_timeline("Path health", 'xray_observatory_alive{host="relay",tag=~"exit-.*|mon-.*"}',
                "{{tag}}", 0, 12, desc="exit-cdn / exit-cdn-2 = Cloudflare via the zone's two pinned IPs, "
-               "exit-cdn-3 via 188.114.98.1, exit-cdn-4 via 188.114.96.1, mon-* = the monitoring push paths "
+               "exit-cdn-3 via a second address in pinned IP 1's /24 (188.114.98.1 until 2026-12-15), exit-cdn-4 via 188.114.96.1, mon-* = the monitoring push paths "
                "(until 2026-12-03, YouTube had its own yt-cf-* outbounds).")
 CF_TAGS = 'exit-cdn.*|yt-cf-.*'
 timeseries("Health check response time", [
@@ -173,7 +173,7 @@ timeseries("Stuck connections", [
     target('tcp_peer_backoff_conns', "{{name}}: backoff", ref="B")],
     0, 8, palette=True,
     desc="cloudflare-1..4: the relay's connections to each Cloudflare address (1/2 = pinned IPs, "
-         "3 = 188.114.98.1, 4 = 188.114.96.1). from-cdns: the "
+         "3 = a second address in pinned IP 1's /24, 188.114.98.1 until 2026-12-15, 4 = 188.114.96.1). from-cdns: the "
          "exit's connections from Cloudflare. Stuck = sent data unacknowledged for 2+ s.")
 timeseries("Loss signals per minute", [
     target('60 * rate(tcp_peer_retrans_segments_total[5m])', "{{name}}: retransmits", ref="A"),
@@ -201,7 +201,7 @@ timeseries("Which data centre answered (of 3 tries per IP)", [
     desc="Shifts here mean the provider changed routes to Cloudflare.")
 nextrow(8)
 TUNNEL_DESC = ("The probe's own Xray client sends real tunnel traffic through each Cloudflare address, "
-               "on its own connections (exit-cdn/-2 = pinned IPs, -3 = 188.114.98.1, -4 = 188.114.96.1). "
+               "on its own connections (exit-cdn/-2 = pinned IPs, -3 = a second address in pinned IP 1's /24, -4 = 188.114.96.1). "
                "On bad evenings one address at a time stops dead after 3-8 MB for a few minutes while the "
                "others stay fast; small requests and health checks often still pass.")
 timeseries("Tunnel per Cloudflare address: small requests", [

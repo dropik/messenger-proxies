@@ -75,6 +75,15 @@ client ──REALITY/xhttp (SNI = WHITELISTED_SNI)──▶ relay :443
     addresses halves the share that stalls. Addresses in 104.18–104.26 and 162.159 serve the zone
     for a page or two, then freeze every tunnel from here, so they are unusable. Health checks
     are tiny requests and don't see these stalls; the spread is what helps.
+  - **Address 3 replaced on 2026-12-15.** From about 02:00 MSK the tunnel through `188.114.98.1`
+    froze after a few requests, while plain HTTPS through it still worked. The same night the
+    relay's provider moved most Cloudflare ranges onto a Rostelecom route. In a test of real
+    tunnel traffic, every unused address tried froze after 2–6 requests: other 188.114.96–99
+    addresses, 162.159, 104.18, 172.66, 103.21, and even neighbours of the working pinned IP 2
+    and `188.114.96.1` on the same routes. So the freezing goes by address, not by route. The
+    three addresses in use kept working, and so did every neighbour of pinned IP 1 tried
+    (TransTelecom route, 40 of 40 requests, about 10 MB/s). `exit-cdn-3` and `mon-cdn-3` now use
+    one of those neighbours. It shares pinned IP 1's /24 and route, so the two may fail together.
   - Fallback (when every outbound fails or answers in 1 s or more): `fallback-cdn`, a copy of
     `exit-cdn` outside the balancer's selector, so traffic stays on slow Cloudflare rather than
     going nowhere. It is a separate outbound because steering (below) may take `exit-cdn` out of
