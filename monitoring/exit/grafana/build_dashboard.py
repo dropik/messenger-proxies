@@ -115,10 +115,10 @@ stat("Forward", 'min(probe_success{host="relay",group="forward",target="generate
 stat("Direct", 'min(probe_success{host="relay",group="direct",target="yandex"})', 3, 3,
      mappings=updown_mappings("OK", "FAILING"), desc="Probe as the direct group (exits in Russia): fetches ya.ru.")
 stat("Cloudflare", 'max(xray_observatory_alive{host="relay",tag=~"exit-cdn.*"})', 6, 3,
-     mappings=updown_mappings(), desc="Relay health check through Cloudflare (UP if any of the four Cloudflare "
+     mappings=updown_mappings(), desc="Relay health check through Cloudflare (UP if any of the Cloudflare "
      "addresses works).")
 stat("RTT to Cloudflare", 'max(tcp_peer_rtt_median_ms{host="relay",name=~"cloudflare-.*"})', 9, 6, unit="ms",
-     decimals=0, desc="Median round trip of the relay's busy connections to Cloudflare (worst of the four "
+     decimals=0, desc="Median round trip of the relay's busy connections to Cloudflare (worst of the "
      "addresses). Normally ~70 ms; on the slow evenings since 2026-11-29 it reached 400-480 ms.",
      thresholds={"mode": "absolute", "steps": [{"color": GOOD, "value": None},
                                                {"color": WARN, "value": 150}, {"color": CRIT, "value": 250}]})
@@ -140,7 +140,7 @@ nextrow(4)
 row("Paths (health checks from the relay, every minute)")
 state_timeline("Path health", 'xray_observatory_alive{host="relay",tag=~"exit-.*|mon-.*"}',
                "{{tag}}", 0, 12, desc="exit-cdn / exit-cdn-2 = Cloudflare via the zone's two pinned IPs, "
-               "exit-cdn-3 via a second address in pinned IP 1's /24 (188.114.98.1 until 2026-12-15), exit-cdn-4 via 188.114.96.1, mon-* = the monitoring push paths "
+               "exit-cdn-3 via a second address in pinned IP 1's /24 (188.114.98.1 until 2026-12-15), exit-cdn-4 via 188.114.96.1, exit-cdn-5/-6 via 104.24.53.57 / 104.21.110.57 (since 2026-12-16), mon-* = the monitoring push paths "
                "(until 2026-12-03, YouTube had its own yt-cf-* outbounds).")
 CF_TAGS = 'exit-cdn.*|yt-cf-.*'
 timeseries("Health check response time", [
@@ -172,8 +172,8 @@ timeseries("Stuck connections", [
     target('tcp_peer_stuck_conns', "{{name}}: unacked 2+ s", ref="A"),
     target('tcp_peer_backoff_conns', "{{name}}: backoff", ref="B")],
     0, 8, palette=True,
-    desc="cloudflare-1..4: the relay's connections to each Cloudflare address (1/2 = pinned IPs, "
-         "3 = a second address in pinned IP 1's /24, 188.114.98.1 until 2026-12-15, 4 = 188.114.96.1). from-cdns: the "
+    desc="cloudflare-1..6: the relay's connections to each Cloudflare address (1/2 = pinned IPs, "
+         "3 = a second address in pinned IP 1's /24, 188.114.98.1 until 2026-12-15, 4 = 188.114.96.1, 5/6 = 104.24.53.57 / 104.21.110.57). from-cdns: the "
          "exit's connections from Cloudflare. Stuck = sent data unacknowledged for 2+ s.")
 timeseries("Loss signals per minute", [
     target('60 * rate(tcp_peer_retrans_segments_total[5m])', "{{name}}: retransmits", ref="A"),
@@ -201,7 +201,7 @@ timeseries("Which data centre answered (of 3 tries per IP)", [
     desc="Shifts here mean the provider changed routes to Cloudflare.")
 nextrow(8)
 TUNNEL_DESC = ("The probe's own Xray client sends real tunnel traffic through each Cloudflare address, "
-               "on its own connections (exit-cdn/-2 = pinned IPs, -3 = a second address in pinned IP 1's /24, -4 = 188.114.96.1). "
+               "on its own connections (exit-cdn/-2 = pinned IPs, -3 = a second address in pinned IP 1's /24, -4 = 188.114.96.1, -5/-6 = 104.24.53.57 / 104.21.110.57). "
                "On bad evenings one address at a time stops dead after 3-8 MB for a few minutes while the "
                "others stay fast; small requests and health checks often still pass.")
 timeseries("Tunnel per Cloudflare address: small requests", [

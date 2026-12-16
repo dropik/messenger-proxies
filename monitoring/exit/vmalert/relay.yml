@@ -45,8 +45,9 @@ groups:
       # dropped to 0.2 MB/s. The slowness comes and goes minute to minute, so each signal is
       # smoothed over 30-45 minutes. Normal evenings peak at p75 0.9 s, RTT 100 ms and a speed
       # median above 3.7 MB/s. Backtested on 11-19..12-02, it fired only on 11-21, 11-24 and
-      # 12-02 (three episodes). Since 2026-12-03 the relay uses four Cloudflare addresses and a
-      # stall usually hits one at a time, so the RTT signal takes the middle address, not the worst.
+      # 12-02 (three episodes). Since 2026-12-03 the relay uses several Cloudflare addresses (six
+      # since 12-16) and a stall usually hits one or two at a time, so the RTT signal takes the
+      # middle address, not the worst.
       - alert: VpnSlow
         expr: |
           label_set(quantile_over_time(0.75, probe_duration_seconds{host="relay", group="forward", target="generate_204"}[30m]) > 1,

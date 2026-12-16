@@ -38,7 +38,7 @@ client ──REALITY/xhttp (SNI = WHITELISTED_SNI)──▶ relay :443
   let a degraded connection serve requests for too long.
 - **Each Cloudflare outbound names its address.** Xray only ever dials the first address a
   pinned hostname resolves to, so all outbounds but `exit-cdn` name their IP directly
-  (`exit-cdn-2` … `exit-cdn-4`), with `serverName` and xhttp `host` still set to the CDN
+  (`exit-cdn-2` … `exit-cdn-6`), with `serverName` and xhttp `host` still set to the CDN
   hostname. On 2026-11-21 the health checks showed single Cloudflare connections freezing for
   2–15 s while others to the same IP kept working; with several outbounds, health checks can
   steer away from a bad one.
@@ -57,8 +57,8 @@ client ──REALITY/xhttp (SNI = WHITELISTED_SNI)──▶ relay :443
   `downloadSettings`) and a WebSocket fallback (`exit-cfws`) until 2026-12-03, when both were
   removed: health checks passed while real connections froze, so the balancers kept sending
   traffic there on bad Cloudflare evenings.
-- **Routing:** everything from the forward group goes to one balancer over the four Cloudflare
-  outbounds (`exit-cdn` … `exit-cdn-4`, one per address); the direct group goes out directly.
+- **Routing:** everything from the forward group goes to one balancer over the six Cloudflare
+  outbounds (`exit-cdn` … `exit-cdn-6`, one per address); the direct group goes out directly.
   - **One outbound per address.** Each outbound keeps its own HTTP/2 connections (`xmux`), and
     with `maxConcurrency` 2–4 it opens another connection once 2–4 streams share one, so a busy
     outbound already spreads over several connections. Extra outbounds to the same address
@@ -84,6 +84,22 @@ client ──REALITY/xhttp (SNI = WHITELISTED_SNI)──▶ relay :443
     three addresses in use kept working, and so did every neighbour of pinned IP 1 tried
     (TransTelecom route, 40 of 40 requests, about 10 MB/s). `exit-cdn-3` and `mon-cdn-3` now use
     one of those neighbours. It shares pinned IP 1's /24 and route, so the two may fail together.
+  - **Freezing goes by route, not by address** (corrects the note above). A scan of every
+    Cloudflare /24 from the relay on 2026-12-15 found the tunnel's fate set by the provider's
+    route to the address: via TransTelecom (Cloudflare Frankfurt) everything passed, via
+    Rostelecom (Stockholm, Moscow) everything froze after a few requests, and via RETN (Helsinki,
+    Tallinn) about 58% passed. On RETN the split sits at the provider's upstream router: every
+    passing address leaves through one link, every freezing one through another, and it holds
+    per address. That evening (22:10–00:15 MSK) addresses 1 and 3 slowed down together while
+    2 and 4 (RETN) stayed clean.
+  - **Six addresses since 2026-12-16.** Inside TransTelecom, addresses 1 and 3 take a small
+    branch (about a fifth of the Frankfurt /24s, chosen per /24) where the 2026-12-15 evening
+    freezes concentrated (5–7 of 9–11 sampled addresses froze, against 0–2 of 49 on the main
+    branch). `exit-cdn-5` (`104.24.53.57`) and `exit-cdn-6` (`104.21.110.57`) are on the main
+    branch: 40 of 40 tunnel requests and 10 MB at 12–14 MB/s when tested. So the six cover
+    three paths: 1 and 3 (TransTelecom, small branch), 5 and 6 (TransTelecom, main branch),
+    2 and 4 (RETN, the passing link). The provider can move ranges between routes (it did on
+    2026-12-15), so the paths need a recheck now and then.
   - Fallback (when every outbound fails or answers in 1 s or more): `fallback-cdn`, a copy of
     `exit-cdn` outside the balancer's selector, so traffic stays on slow Cloudflare rather than
     going nowhere. It is a separate outbound because steering (below) may take `exit-cdn` out of
