@@ -2,6 +2,8 @@
 # hop forwards from the relay, and a real PostgreSQL behind it on localhost only.
 # Both use the host network: pg-front reaches the exit's Xray at 127.0.0.1:8443 (published
 # by vless-exit), and port 5432 is opened to the hop only by ufw (setup.sh).
+name: pg   # compose project (containers pg-front, pg-db; volume pg_pgdata)
+
 x-logging: &logging
   driver: json-file
   options: { max-size: "20m", max-file: "3" }
@@ -36,6 +38,9 @@ services:
     network_mode: host
     environment:
       - POSTGRES_PASSWORD_FILE=/run/secrets/pg-password
+      # Password for every connection. The image's default trusts 127.0.0.1, and pg-front's
+      # connections all come from there. Read at first start only (empty data volume).
+      - POSTGRES_INITDB_ARGS=--auth=scram-sha-256
     volumes:
       - pgdata:/var/lib/postgresql
       - ./password:/run/secrets/pg-password:ro
