@@ -47,10 +47,11 @@ services:
     network_mode: "service:vless-relay"
     volumes:
       - ../vless-hop/pg/pg_tls.py:/pg_tls.py:ro
-      - ./pg:/pg:ro                     # local.pem/local.key, exit.sha256 (pg-setup-relay.sh)
+      - ./pg:/pg:ro                     # local.pem/key, exit.sha256, db.password (relay-setup.sh)
     command: >-
       python3 -u /pg_tls.py --listen 0.0.0.0:15432 --upstream ${PG_UPSTREAM:-unset:5432}
       --pin-file /pg/exit.sha256 --local-cert /pg/local.pem --local-key /pg/local.key --watch-netns
+      --db-user ${PG_DB_USER:-app} --db-password-file /pg/db.password
     depends_on:
       - vless-relay
     mem_limit: 60m

@@ -23,14 +23,15 @@ services:
       - ./certs:/certs:ro
     command: >-
       python3 -u /pg_front.py --listen 0.0.0.0:5432 --cert /certs/server.crt --key /certs/server.key
-      --tunnel 127.0.0.1:8443 --postgres 127.0.0.1:55432
+      --tunnel 127.0.0.1:8443 --postgres 127.0.0.1:55432 --tunnel-user ${PG_TUNNEL_USER:-app}
     depends_on:
       - pg-db
     mem_limit: 60m
 
-  # A real PostgreSQL: whatever is not our tunnel gets its own answers (login prompt,
-  # "password authentication failed"). Empty, long random password, localhost only. pg-front
-  # talks TLS to it, with the same certificate it shows clients.
+  # A real PostgreSQL: every client gets its own answers (login prompt, "password
+  # authentication failed"). Long random passwords, localhost only. pg-front talks TLS to it,
+  # with the same certificate it shows clients. The tunnel role (initdb/tunnel-role.sh) is the
+  # one pg-tls logs in as before the tunnel; it owns an empty database of its name.
   pg-db:
     image: postgres:18.7-trixie
     container_name: pg-db
@@ -42,9 +43,12 @@ services:
       # Password for every connection. The image's default trusts 127.0.0.1, and pg-front's
       # connections all come from there. Read at first start only (empty data volume).
       - POSTGRES_INITDB_ARGS=--auth=scram-sha-256
+      - TUNNEL_USER=${PG_TUNNEL_USER:-app}
     volumes:
       - pgdata:/var/lib/postgresql
       - ./password:/run/secrets/pg-password:ro
+      - ./tunnel-password:/run/secrets/tunnel-password:ro
+      - ./initdb/tunnel-role.sh:/docker-entrypoint-initdb.d/tunnel-role.sh:ro
       - ./certs-db:/certs:ro            # pg-front's certificate (setup.sh): channel binding matches
     command: >-
       postgres -c listen_addresses=127.0.0.1 -c port=55432

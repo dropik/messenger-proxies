@@ -14,15 +14,16 @@ so the edge cases match PostgreSQL's too (checked byte for byte against PostgreS
   TLS that fails        -> OpenSSL's own alert, if any; a reset if bytes that arrived after TLS
                            began were left unread (PostgreSQL's OpenSSL reads only what it needs)
 
-Inside TLS, the first bytes decide:
+Inside TLS, everything goes to a real PostgreSQL server (local), which answers in its own words:
+password challenge, "password authentication failed". pg-front reaches it over TLS (SSLRequest)
+and it uses the same certificate, so it offers SCRAM-SHA-256-PLUS as a real server with TLS
+does, and the channel binding (a hash of the certificate) checks out.
 
-  HTTP/2 connection preface  -> our tunnel: the stream goes into a TLS connection to the exit's
-                                existing Xray inbound (ALPN h2), unchanged.
-  anything else              -> a real PostgreSQL server (local), which answers in its own words:
-                                password challenge, "password authentication failed". pg-front
-                                reaches it over TLS (SSLRequest) and it uses the same certificate,
-                                so it offers SCRAM-SHA-256-PLUS as a real server with TLS does, and
-                                the channel binding (a hash of the certificate) checks out.
+Our tunnel is a login like any other: pg-tls logs in as the tunnel role (--tunnel-user), with
+its password, against that PostgreSQL. Once PostgreSQL has accepted it (AuthenticationOk, then
+ReadyForQuery), pg-front ends that session with a Terminate and passes the rest of the
+connection to the exit's Xray inbound (TLS, ALPN h2). Without the password nobody gets past
+PostgreSQL.
 
 Any other opening (plain StartupMessage, GSSENCRequest, CancelRequest, garbage) goes to the real
 PostgreSQL as it is. No addresses are logged.
@@ -35,7 +36,6 @@ import ssl
 import struct
 
 SSL_REQUEST = 80877103
-PREFACE = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
 # What PostgreSQL 18 (OpenSSL 3.5) sends when the client's ALPN list lacks "postgresql":
 # a plaintext fatal alert, no_application_protocol (120).
 ALERT_NO_APP_PROTOCOL = bytes.fromhex("15030300020278")
@@ -313,27 +313,117 @@ async def handle(cr, cw, a, sctx, tctx, bctx):
         stats["failed"] += 1
         return
 
+    # Inside TLS everything goes to the real PostgreSQL, as it arrives. pg-front only reads along
+    # the StartupMessage for the role the client asks for.
     try:
-        buf = b""
-        while len(buf) < len(PREFACE) and PREFACE.startswith(buf[:len(PREFACE)]):
+        head = await asyncio.wait_for(tls.recv(), 60)
+        if not head:
+            raise ConnectionError("closed")
+        ur, uw = await connect_pg_tls(a.postgres, bctx)
+        uw.write(head)
+        while startup_incomplete(head):
             d = await asyncio.wait_for(tls.recv(), 60)
             if not d:
-                raise ConnectionError("closed")
-            buf += d
-        if buf.startswith(PREFACE):
-            kind = "tunnel"
-            ur, uw = await connect(a.tunnel, tctx)
-        else:
-            kind = "postgres-tls"
-            ur, uw = await connect_pg_tls(a.postgres, bctx)
-        uw.write(buf)
+                break
+            uw.write(d)
+            head += d
         await uw.drain()
     except (OSError, asyncio.TimeoutError, asyncio.IncompleteReadError, ssl.SSLError):
         await tls.close()
         stats["failed"] += 1
         return
-    stats[kind] += 1
+    if a.tunnel_user and startup_user(head) == a.tunnel_user.encode():
+        await login_then_tunnel(tls, ur, uw, a, tctx)
+        return
+    stats["postgres-tls"] += 1
     await asyncio.gather(from_tls(tls, uw), to_tls(ur, tls))
+
+
+def startup_incomplete(head):
+    """True while a StartupMessage of a valid length is not complete yet."""
+    if len(head) < 4:
+        return True
+    n = struct.unpack("!I", head[:4])[0]
+    return 8 <= n <= 10000 and len(head) < n          # PostgreSQL's limits for the packet
+
+
+def startup_user(head):
+    """The user parameter of a protocol 3 StartupMessage, else None."""
+    if len(head) < 8 or struct.unpack("!I", head[4:8])[0] != 196608:
+        return None
+    n = struct.unpack("!I", head[:4])[0]
+    fields = head[8:n].split(b"\0")
+    params = dict(zip(fields[0::2], fields[1::2]))
+    return params.get(b"user")
+
+
+async def login_then_tunnel(tls, ur, uw, a, tctx):
+    """The tunnel role's login runs against the real PostgreSQL, passed through unchanged. Once it
+    has answered AuthenticationOk and then ReadyForQuery, PostgreSQL gets a Terminate as from a
+    client leaving, and what the client sends next is the tunnel. A failed login ends as
+    PostgreSQL ends it."""
+    switched = asyncio.Event()
+
+    async def client_side():
+        while True:
+            d = await tls.recv()
+            if not d:
+                uw.close()                     # PostgreSQL sees the client leave and ends too
+                return b""
+            if switched.is_set():
+                return d                       # the tunnel's first bytes
+            uw.write(d)
+            await uw.drain()
+
+    reader = asyncio.create_task(client_side())
+    buf, pos, authenticated = b"", 0, False
+    try:
+        while not switched.is_set():
+            d = await asyncio.wait_for(ur.read(65536), 60)
+            if not d:
+                break
+            buf += d
+            if len(buf) > 1 << 16:
+                raise ConnectionError("login too long")
+            cut = None
+            while len(buf) - pos >= 5:
+                kind, n = buf[pos:pos + 1], struct.unpack("!I", buf[pos + 1:pos + 5])[0]
+                if len(buf) - pos < 1 + n:
+                    break
+                if kind == b"R" and n >= 8 and buf[pos + 5:pos + 9] == b"\0\0\0\0":
+                    authenticated = True
+                pos += 1 + n
+                if kind == b"Z" and authenticated:
+                    cut = pos
+                    break
+            if cut is None:
+                await tls.send(d)
+            else:
+                switched.set()
+                await tls.send(d[:len(d) - (len(buf) - cut)])
+        if not switched.is_set():              # failed login: PostgreSQL closed, so do we
+            reader.cancel()
+            uw.close()
+            await tls.close()
+            stats["postgres-tls"] += 1
+            return
+        uw.write(b"X\0\0\0\x04")              # Terminate
+        await uw.drain()
+        uw.close()
+        first = await asyncio.wait_for(reader, 60)
+        if not first:
+            raise ConnectionError("closed")
+        tr, tw = await connect(a.tunnel, tctx)
+        tw.write(first)
+        await tw.drain()
+    except (OSError, asyncio.TimeoutError, asyncio.IncompleteReadError, ssl.SSLError, struct.error):
+        reader.cancel()
+        uw.close()
+        await tls.close()
+        stats["failed"] += 1
+        return
+    stats["tunnel"] += 1
+    await asyncio.gather(from_tls(tls, tw), to_tls(tr, tls))
 
 
 async def report():
@@ -350,6 +440,7 @@ async def main():
     p.add_argument("--cert", required=True)
     p.add_argument("--key", required=True)
     p.add_argument("--tunnel", default="127.0.0.1:8443", help="the exit's Xray inbound (TLS, h2)")
+    p.add_argument("--tunnel-user", help="the role whose successful login opens the tunnel")
     p.add_argument("--postgres", default="127.0.0.1:55432",
                    help="the real PostgreSQL (ssl=on with the same certificate)")
     a = p.parse_args()

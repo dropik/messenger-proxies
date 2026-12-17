@@ -6,7 +6,13 @@ connection, opens a connection to the hop that starts exactly like a PostgreSQL 
 TLS: SSLRequest (8 bytes), the server's 'S', then a TLS handshake made by OpenSSL with the
 settings libpq uses (OpenSSL's default ciphers and groups, TLS 1.2 minimum, ALPN
 "postgresql", no SNI when connecting by IP). The server is authenticated by the SHA-256 of
-its certificate (a pin), not by name. Then bytes are piped both ways.
+its certificate (a pin), not by name.
+
+Then it logs in to the real PostgreSQL behind pg-front as libpq does: StartupMessage (user,
+database), SCRAM-SHA-256-PLUS with tls-server-end-point channel binding, which also proves
+the server knows the password, then waits for ReadyForQuery. pg-front switches the connection
+to the tunnel only after that login succeeded, so the opening is a real PostgreSQL login and
+only a client with the password reaches Xray. Then bytes are piped both ways.
 
 Python's ssl module is OpenSSL; the only defaults it changes that show in a ClientHello are
 the cipher list (set back to OpenSSL's DEFAULT here). Compare with a real psql before use:
@@ -26,7 +32,9 @@ nothing on the wire: a connection whose data stays unacknowledged for 30 s is dr
 """
 import argparse
 import asyncio
+import base64
 import hashlib
+import hmac
 import logging
 import os
 import socket
@@ -37,6 +45,87 @@ SSL_REQUEST = struct.pack("!II", 8, 80877103)
 CLIENT_RECORD = 8196            # plaintext per TLS record toward the server (libpq's size)
 USER_TIMEOUT_MS = 30000
 log = logging.getLogger("pg-tls")
+
+
+class LoginError(Exception):
+    pass
+
+
+async def read_message(r):
+    head = await r.readexactly(5)
+    kind, length = head[:1], struct.unpack("!I", head[1:])[0]
+    if not 4 <= length <= 1 << 20:
+        raise LoginError(f"bad message length {length}")
+    return kind, await r.readexactly(length - 4)
+
+
+def message(kind, body):
+    return kind + struct.pack("!I", len(body) + 4) + body
+
+
+def error_text(body):
+    fields = {f[:1]: f[1:].decode(errors="replace") for f in body.split(b"\0") if f}
+    return f"{fields.get(b'C', '?')} {fields.get(b'M', '')}"
+
+
+async def login(r, w, user, database, password, der):
+    """libpq's login with SCRAM-SHA-256-PLUS (tls-server-end-point), up to ReadyForQuery."""
+    body = struct.pack("!I", 196608) + b"user\0" + user + b"\0database\0" + database + b"\0\0"
+    w.write(struct.pack("!I", len(body) + 4) + body)
+    await w.drain()
+    kind, body = await read_message(r)
+    if kind == b"E":
+        raise LoginError(error_text(body))
+    if kind != b"R" or struct.unpack("!I", body[:4])[0] != 10:
+        raise LoginError(f"server did not offer SASL ({kind!r})")
+    mechanisms = body[4:].split(b"\0")
+    if b"SCRAM-SHA-256-PLUS" not in mechanisms:
+        raise LoginError("server did not offer SCRAM-SHA-256-PLUS")
+    nonce = base64.b64encode(os.urandom(18))                  # libpq: 18 random bytes
+    gs2 = b"p=tls-server-end-point,,"
+    first_bare = b"n=,r=" + nonce                             # libpq leaves the name empty
+    first = gs2 + first_bare
+    w.write(message(b"p", b"SCRAM-SHA-256-PLUS\0" + struct.pack("!I", len(first)) + first))
+    await w.drain()
+    kind, body = await read_message(r)
+    if kind == b"E":
+        raise LoginError(error_text(body))
+    if kind != b"R" or struct.unpack("!I", body[:4])[0] != 11:
+        raise LoginError(f"unexpected answer to SASLInitialResponse ({kind!r})")
+    server_first = body[4:]
+    attrs = dict(x.split(b"=", 1) for x in server_first.split(b","))
+    if not attrs[b"r"].startswith(nonce):
+        raise LoginError("server nonce does not extend ours")
+    salted = hashlib.pbkdf2_hmac("sha256", password, base64.b64decode(attrs[b"s"]), int(attrs[b"i"]))
+    client_key = hmac.digest(salted, b"Client Key", "sha256")
+    # tls-server-end-point: the certificate's hash with its signature hash (SHA-256 here)
+    cbind = gs2 + hashlib.sha256(der).digest()
+    final_bare = b"c=" + base64.b64encode(cbind) + b",r=" + attrs[b"r"]
+    auth = first_bare + b"," + server_first + b"," + final_bare
+    signature = hmac.digest(hashlib.sha256(client_key).digest(), auth, "sha256")
+    proof = bytes(a ^ b for a, b in zip(client_key, signature))
+    w.write(message(b"p", final_bare + b",p=" + base64.b64encode(proof)))
+    await w.drain()
+    authenticated = False
+    while True:
+        kind, body = await read_message(r)
+        if kind == b"E":
+            raise LoginError(error_text(body))
+        if kind == b"R":
+            code = struct.unpack("!I", body[:4])[0]
+            if code == 12:
+                server_key = hmac.digest(salted, b"Server Key", "sha256")
+                expected = base64.b64encode(hmac.digest(server_key, auth, "sha256"))
+                if not hmac.compare_digest(body[4:], b"v=" + expected):
+                    raise LoginError("server signature does not match: not our server")
+            elif code == 0:
+                authenticated = True
+            else:
+                raise LoginError(f"unexpected authentication request {code}")
+        elif kind == b"Z":
+            if not authenticated:
+                raise LoginError("ReadyForQuery before AuthenticationOk")
+            return
 
 
 def client_context():
@@ -101,7 +190,9 @@ async def handle(lr, lw, a, ctx, pin, lctx):
         der = w.get_extra_info("ssl_object").getpeercert(binary_form=True)
         if pin and hashlib.sha256(der).hexdigest() != pin:
             raise ConnectionError("server certificate does not match the pin")
-    except (OSError, asyncio.TimeoutError, asyncio.IncompleteReadError, ssl.SSLError) as e:
+        if a.password:
+            await asyncio.wait_for(login(r, w, a.db_user.encode(), a.db_name.encode(), a.password, der), 20)
+    except (OSError, asyncio.TimeoutError, asyncio.IncompleteReadError, ssl.SSLError, LoginError) as e:
         log.warning("upstream failed: %s", e.__class__.__name__ if not str(e) else e)
         lw.close()
         if peer:
@@ -130,11 +221,16 @@ async def main():
     p.add_argument("--sni", default="", help="server name to send; empty = none, as psql by IP")
     p.add_argument("--local-cert", help="unwrap TLS from the local side (Xray) with this cert")
     p.add_argument("--local-key")
+    p.add_argument("--db-user", default="app", help="role to log in as before the tunnel")
+    p.add_argument("--db-name", help="database (default: the role's name)")
+    p.add_argument("--db-password-file", help="the role's password; without it, no login (old pg-front)")
     p.add_argument("--watch-netns", action="store_true",
                    help="exit when the network namespace is gone (when sharing vless-relay's)")
     a = p.parse_args()
     a.host, a.port = a.upstream.rsplit(":", 1)
     pin = open(a.pin_file).read().strip().lower() if a.pin_file else None
+    a.db_name = a.db_name or a.db_user
+    a.password = open(a.db_password_file, "rb").read().strip() if a.db_password_file else None
     if not pin:
         log.warning("no pin: the server is not authenticated (testing only)")
     ctx = client_context()
