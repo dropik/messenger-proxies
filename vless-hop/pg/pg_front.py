@@ -120,6 +120,7 @@ class TLS:
         self.r, self.w = reader, writer
         self.pre = pre              # bytes received before TLS began (PostgreSQL has them buffered)
         self.after = 0              # bytes received since
+        self.eof = False            # the client ended the stream (close_notify or TCP close)
 
     async def flush(self):
         data = self.out.read()
@@ -160,9 +161,9 @@ class TLS:
     async def recv(self):
         """Plaintext, b'' at the end of the stream (close_notify or TCP close)."""
         chunks = []
-        while True:
+        while not self.eof:
             try:
-                chunks.append(self.obj.read(65536))
+                d = self.obj.read(65536)
             except ssl.SSLWantReadError:
                 if chunks:
                     break
@@ -170,9 +171,14 @@ class TLS:
                 try:
                     self.inc.write(await self.more())
                 except ConnectionError:
-                    break
+                    self.eof = True
+                continue
             except ssl.SSLZeroReturnError:
+                d = b""
+            if not d:               # close_notify: Python returns b"" here, again on every call
+                self.eof = True
                 break
+            chunks.append(d)
         await self.flush()
         return b"".join(chunks)
 
