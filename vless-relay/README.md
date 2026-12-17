@@ -110,17 +110,21 @@ client ──REALITY/xhttp (SNI = WHITELISTED_SNI)──▶ relay :443
     certificate). The name keeps the `exit-cdn` prefix so the balancer, steering, probe and
     monitoring pick it up unchanged. Tested: 40 of 40 requests (median 0.37 s), 100 MB at
     8.7 MB/s; round trip about 170 ms against about 70 ms through Cloudflare.
-  - **It is our domain, not Cloudflare** (tested 2026-12-17 afternoon). From the relay, through
-    the very addresses the tunnel uses, Cloudflare itself is fast: 20 MB downloads at about
-    23 MB/s, Docker image pulls, 30 of 30 requests on one connection to another site. What
-    stalls is anything whose TLS server name (SNI) is in our zone: our hostname, any other
-    name in the zone, the zone apex. A first small request passes, then the connection stops
-    (even Cloudflare's own `/cdn-cgi/trace`, 4 of 10 on one connection; uploads freeze at about
-    130 KB), and the tunnel dies on its first request whatever the TLS fingerprint (Chrome,
-    Firefox, Safari, Go) or xhttp mode. From the exit, through Cloudflare, all of it passes.
-    So it is throttling by server name on the Rostelecom path (the technique used on YouTube),
-    not a byte cap and not tunnel detection. Cloudflare refuses another zone's name in the SNI
-    with ours in `Host` (403), so a new domain is the way back to Cloudflare.
+  - **Most Cloudflare sites are cut after about 16 KB, by name, with exceptions** (tested
+    2026-12-17 afternoon). Through the very addresses the tunnel uses, some names are fast
+    from the relay: 20 MB from `speed.cloudflare.com` at about 23 MB/s, Docker image pulls, and
+    10 of 10 requests on one connection for e.g. GitLab, npm, Shopify, Pastebin, nodejs.org,
+    pikabu.ru, Phoronix. Many others stall after the first request or two, through the same
+    address and Cloudflare site (Stockholm): our domain, a brand-new domain registered for the
+    test, and unrelated sites such as danluu.com, daringfireball.net, kottke.org, v2ex.com
+    (4–5 of 10 on one connection, even for Cloudflare's own `/cdn-cgi/trace`). A packet capture
+    of a stalled upload shows Cloudflare acknowledging about 15.5 KB and then nothing at all
+    (the relay retransmits into silence), against a clean 1 MB to `speed.cloudflare.com`. From
+    the exit every one of these names passes 10 of 10, and the tunnel dies on its first
+    request from the relay whatever the TLS fingerprint (Chrome, Firefox, Safari, Go) or xhttp
+    mode. So it is the "16 KB" throttling of Cloudflare reported in Russia since 2025, applied
+    by server name on the Rostelecom path with some names exempt; which names, and why, is
+    unclear. A new domain does not help.
   - **So the hop sends no server name** (since 2026-12-17 14:49 UTC): `exit-cdn-7` has
     `serverName` empty, which Xray leaves out of the handshake when the address is an IP, and
     our hostname only in `xhttpSettings.host`, inside TLS. The exit has one certificate and
