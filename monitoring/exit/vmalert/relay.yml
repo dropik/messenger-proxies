@@ -47,13 +47,22 @@ groups:
       # median above 3.7 MB/s. Backtested on 11-19..12-02, it fired only on 11-21, 11-24 and
       # 12-02 (three episodes). Since 2026-12-03 the relay uses several Cloudflare addresses (six
       # since 12-16) and a stall usually hits one or two at a time, so the RTT signal takes the
-      # middle address, not the worst.
+      # middle address, not the worst. It counts only addresses steering has in the balancer:
+      # excluded ones still have monitoring and probe connections, and on 2026-12-16 four of six
+      # addresses sat on one slow route while users ran on the other two, which fired this alert
+      # (23:11-23:38) though test pages stayed under 0.5 s. cloudflare-N is exit-cdn-N, and
+      # cloudflare-1 is exit-cdn. Backtested on 12-01..12-16: crosses 200 ms on 12-02, 12-03 and
+      # 12-13 (before: also 12-08, 12-14, 12-16).
       - alert: VpnSlow
         expr: |
           label_set(quantile_over_time(0.75, probe_duration_seconds{host="relay", group="forward", target="generate_204"}[30m]) > 1,
                     "signal", "test page p75 over 30 min, s")
-          or label_set(quantile_over_time(0.5, quantile(0.5, tcp_peer_rtt_median_ms{host="relay", name=~"cloudflare-.*"})[30m:1m]) > 200,
-                       "signal", "RTT to Cloudflare (middle of the addresses), median over 30 min, ms")
+          or label_set(quantile_over_time(0.5, quantile(0.5,
+                         tcp_peer_rtt_median_ms{host="relay", name=~"cloudflare-.*"}
+                           unless on(name) label_replace(label_replace(steer_excluded{host="relay"} == 1,
+                             "name", "cloudflare-$1", "addr", "exit-cdn-([0-9]+)"), "name", "cloudflare-1", "addr", "exit-cdn")
+                       )[30m:1m]) > 200,
+                       "signal", "RTT to Cloudflare (middle of the addresses in use), median over 30 min, ms")
           or label_set(quantile_over_time(0.5, probe_download_bytes_per_second{host="relay", group="forward"}[45m]) < 1500000,
                        "signal", "speed test median over 45 min, B/s")
         for: 5m
