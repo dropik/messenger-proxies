@@ -200,23 +200,14 @@ timeseries("Which data centre answered (of 3 tries per IP)", [
     12, 12, bars=True, stack=True, palette=True, interval="5m",
     desc="Shifts here mean the provider changed routes to Cloudflare.")
 nextrow(8)
-TUNNEL_DESC = ("The probe's own Xray client sends real tunnel traffic through each Cloudflare address, "
-               "on its own connections (exit-cdn/-2 = pinned IPs, -3 = a second address in pinned IP 1's /24, -4 = 188.114.96.1, -5/-6 = 104.24.53.57 / 104.21.110.57). "
-               "On bad evenings one address at a time stops dead after 3-8 MB for a few minutes while the "
-               "others stay fast; small requests and health checks often still pass.")
-timeseries("Tunnel per Cloudflare address: small requests", [
+TUNNEL_DESC = ("The probe's own Xray client sends real tunnel traffic through each path on its own "
+               "connections, so a path out of the balancer is still measured: exit-db and exit-cdn-7 through "
+               "the hop, exit-cdn .. exit-cdn-6 through Cloudflare (deprecated since 2026-12-17, probed only). "
+               "Until then a 10 MB download per Cloudflare address ran every evening.")
+timeseries("Tunnel per path: small requests", [
     target('cloudflare_tunnel_page_seconds{host="relay"}', "{{addr}}")],
-    0, 8, unit="s", palette=True,
-    desc=TUNNEL_DESC + " Here: median of 3 requests per address, every minute (failures count as 10 s).")
-timeseries("Tunnel per Cloudflare address: 10 MB download", [
-    target('cloudflare_tunnel_download_bytes_per_second{host="relay"}', "{{addr}}")],
-    8, 8, unit="Bps", palette=True,
-    desc=TUNNEL_DESC + " Here: 17:00-01:00 MSK, every 5 minutes one address in turn (each about every "
-         "20 minutes); the line holds the last result.")
-timeseries("Tunnel per Cloudflare address: MB that arrived (of 10)", [
-    target('cloudflare_tunnel_download_bytes{host="relay"} / 1e6', "{{addr}}")],
-    16, 8, palette=True,
-    desc=TUNNEL_DESC + " Under 10 = the download stalled before finishing (30 s limit).")
+    0, 24, unit="s", palette=True,
+    desc=TUNNEL_DESC + " Here: median of 3 requests per path, every minute (failures count as 10 s).")
 nextrow(8)
 
 # ---------------------------------------------------------------- steering

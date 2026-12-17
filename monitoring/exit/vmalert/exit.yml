@@ -79,8 +79,3 @@ groups:
         expr: increase(log_matches_total{name="xray_dns_error", host="exit"}[15m]) > 20
         labels: { severity: warning }
         annotations: { summary: "Exit: {{ $value | humanize }} failed DNS lookups in 15 minutes" }
-
-      - alert: FirewallRangesStale
-        expr: time() - file_mtime_seconds{name="cdn_ranges"} > 35 * 86400
-        labels: { severity: warning }
-        annotations: { summary: "Exit: CDN ranges in the firewall not refreshed for 35+ days" }

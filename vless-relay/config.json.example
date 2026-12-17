@@ -188,9 +188,9 @@
     "balancers": [
       {
         "tag": "rest",
-        "selector": ["exit-cdn", "exit-db"],
+        "selector": ["exit-db"],
         "fallbackTag": "fallback-cdn",
-        "strategy": { "type": "leastLoad", "settings": { "expected": 2, "maxRTT": "1000ms" } }
+        "strategy": { "type": "leastLoad", "settings": { "expected": 1, "maxRTT": "1000ms" } }
       }
     ],
     "rules": [

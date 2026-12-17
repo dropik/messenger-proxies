@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Steer the relay's Cloudflare balancer by what the users' own traffic shows.
 
+Since 2026-12-17 the balancer holds only the paths through the hop; the Cloudflare
+addresses are probed only, and steering looks only at the balancer's members (--balancer).
+
 Every 5 s it reads the kernel's TCP stats for the relay's connections to each Cloudflare
 address and hop (the exit-* outbounds' addresses and ports, from probe-addresses.json; for
 exit-db these are pg-tls's connections to the hop, in the same network namespace). It sends no probes:
@@ -101,6 +104,15 @@ class Steer:
 
     def load_addresses(self):
         d = json.load(open(self.a.addresses))
+        # Steer only the balancer's members. Paths outside it (the Cloudflare addresses since
+        # 2026-12-17) are probed only: counting them would let --min-keep be met by paths no
+        # user traffic can take.
+        try:
+            c = json.load(open(self.a.config))
+            sel = next(b["selector"] for b in c["routing"]["balancers"] if b["tag"] == self.a.balancer)
+            d = {t: v for t, v in d.items() if any(t.startswith(x) for x in sel)}
+        except (OSError, ValueError, KeyError, StopIteration):
+            pass
         self.addrs = {(v["ip"], int(v.get("dport", 443))): t for t, v in d.items()}   # (ip, port) -> tag
         ports = sorted({p for _, p in self.addrs}) or [443]
         self.ss_filter = "( " + " or ".join(f"dport = :{p}" for p in ports) + " )"
@@ -335,7 +347,7 @@ class Steer:
         return next((o for o in c["outbounds"] if o.get("tag") == tag), None)
 
     def reconcile(self):
-        """With --act at start: put back any exit-cdn* outbound a previous run left removed."""
+        """With --act at start: put back any outbound a previous run left removed."""
         r = run(["docker", "exec", self.a.container, "xray", "api", "lso", API])
         if r.returncode != 0:
             sys.exit("cannot reach the Xray API (is the api block in config.json?)")
@@ -400,6 +412,7 @@ def main():
     p.add_argument("--addresses", default="/etc/monitoring/probe-addresses.json")
     p.add_argument("--config", default="/root/messenger-proxies/vless-relay/config.json")
     p.add_argument("--container", default="vless-relay")
+    p.add_argument("--balancer", default="rest", help="steer only this balancer's members")
     p.add_argument("--out", default="/var/lib/node_exporter/textfile/steer.prom")
     p.add_argument("--act", action="store_true", help="really change the balancer (default: shadow)")
     p.add_argument("--window", type=int, default=60, help="seconds of samples judged")
@@ -423,7 +436,7 @@ def main():
     p.add_argument("--dump", action="store_true", help="print each sample (tags only)")
     p.add_argument("--count", type=int, default=0, help="stop after N samples (testing)")
     p.add_argument("--restore", action="store_true",
-                   help="put back every exit-cdn* outbound and exit (the service's ExecStopPost)")
+                   help="put back every steered outbound and exit (the service's ExecStopPost)")
     a = p.parse_args()
 
     s = Steer(a)

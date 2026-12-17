@@ -57,8 +57,9 @@ client ──REALITY/xhttp (SNI = WHITELISTED_SNI)──▶ relay :443
   `downloadSettings`) and a WebSocket fallback (`exit-cfws`) until 2026-12-03, when both were
   removed: health checks passed while real connections froze, so the balancers kept sending
   traffic there on bad Cloudflare evenings.
-- **Routing:** everything from the forward group goes to one balancer over the six Cloudflare
-  outbounds (`exit-cdn` … `exit-cdn-6`, one per address); the direct group goes out directly.
+- **Routing:** everything from the forward group goes to one balancer (until 2026-12-17 over
+  the six Cloudflare outbounds `exit-cdn` … `exit-cdn-6`, one per address; since then over the
+  hop paths, below); the direct group goes out directly.
   - **One outbound per address.** Each outbound keeps its own HTTP/2 connections (`xmux`), and
     with `maxConcurrency` 2–4 it opens another connection once 2–4 streams share one, so a busy
     outbound already spreads over several connections. Extra outbounds to the same address
@@ -129,6 +130,12 @@ client ──REALITY/xhttp (SNI = WHITELISTED_SNI)──▶ relay :443
     `serverName` empty, which Xray leaves out of the handshake when the address is an IP, and
     our hostname only in `xhttpSettings.host`, inside TLS. The exit has one certificate and
     accepts any name; the pin, not the name, authenticates it.
+  - **Cloudflare is deprecated, the hop carries the users** (since 2026-12-17 evening). The
+    balancer `rest` selects only the paths through the hop: `exit-db` (the leg disguised as
+    PostgreSQL, `../vless-hop/pg/`) and, until it is retired, `exit-cdn-7`. The Cloudflare
+    outbounds stay in the config for probing only (health checks, the probe's small requests
+    every minute), in case Rostelecom stops throttling; no alert looks at them, and steering
+    acts only on the balancer's members. The monitoring push balancer follows the same members.
   - Fallback (when every outbound fails or answers in 1 s or more): `fallback-cdn`, a copy of
     `exit-cdn` outside the balancer's selector, so traffic stays on slow Cloudflare rather than
     going nowhere. It is a separate outbound because steering (below) may take `exit-cdn` out of
@@ -169,10 +176,10 @@ client ──REALITY/xhttp (SNI = WHITELISTED_SNI)──▶ relay :443
   Frankfurt, Amsterdam or Stockholm depending on the connection. The probe records which data
   centre answers through each address (`cloudflare_edge_*`). Its Xray client also has one proxy
   per Cloudflare address (a copy of each `exit-cdn*` outbound), and sends real tunnel traffic
-  through each (`cloudflare_tunnel_*`): three small requests per address every minute, and from
-  17:00 to 01:00 MSK a 10 MB download through one address every 5 minutes, in turn (~1 GB a
-  day). A download that stops short of 10 MB is the evening stall. A cached-file test through
-  each address (tried first) showed nothing: the stall hits tunnels, not plain downloads.
+  through each (`cloudflare_tunnel_*`): three small requests per address every minute. Until
+  2026-12-17 it also ran a 10 MB download through one address every 5 minutes in the evening,
+  to catch the stalls; since the hop carries the users, Cloudflare is deprecated: its
+  addresses are probed with the small requests only, and no alert looks at them.
 - **Sniffing** (`routeOnly`) reads the domain from TLS/QUIC so phone clients in TUN
   mode, which send only IPs, still match the domain rules (the `geosite:private` block).
 - **The CDN hostname is pinned** to the zone's IPs (`.env`), so the relay never sends

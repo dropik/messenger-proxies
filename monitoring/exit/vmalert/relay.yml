@@ -41,28 +41,16 @@ groups:
         annotations: { summary: "Relay probe has not run for 5+ minutes" }
 
       # Slow, not down: the rules above wait for failures, and on the evening of 2026-12-02
-      # nothing failed. RTT to Cloudflare was 3-6x normal, test pages took 2-7 s and speed tests
-      # dropped to 0.2 MB/s. The slowness comes and goes minute to minute, so each signal is
-      # smoothed over 30-45 minutes. Normal evenings peak at p75 0.9 s, RTT 100 ms and a speed
-      # median above 3.7 MB/s. Backtested on 11-19..12-02, it fired only on 11-21, 11-24 and
-      # 12-02 (three episodes). Since 2026-12-03 the relay uses several Cloudflare addresses (six
-      # since 12-16) and a stall usually hits one or two at a time, so the RTT signal takes the
-      # middle address, not the worst. It counts only addresses steering has in the balancer:
-      # excluded ones still have monitoring and probe connections, and on 2026-12-16 four of six
-      # addresses sat on one slow route while users ran on the other two, which fired this alert
-      # (23:11-23:38) though test pages stayed under 0.5 s. cloudflare-N is exit-cdn-N, and
-      # cloudflare-1 is exit-cdn. Backtested on 12-01..12-16: crosses 200 ms on 12-02, 12-03 and
-      # 12-13 (before: also 12-08, 12-14, 12-16).
+      # nothing failed: test pages took 2-7 s and speed tests dropped to 0.2 MB/s. The slowness
+      # comes and goes minute to minute, so each signal is smoothed over 30-45 minutes. Normal
+      # evenings peak at p75 0.9 s and a speed median above 3.7 MB/s. Both signals measure the
+      # users' own path (the probe's forward group). Until 2026-12-17 a third signal watched
+      # RTT to the Cloudflare addresses; Cloudflare is deprecated since (the hop carries the
+      # users) and no alert looks at it any more.
       - alert: VpnSlow
         expr: |
           label_set(quantile_over_time(0.75, probe_duration_seconds{host="relay", group="forward", target="generate_204"}[30m]) > 1,
                     "signal", "test page p75 over 30 min, s")
-          or label_set(quantile_over_time(0.5, quantile(0.5,
-                         tcp_peer_rtt_median_ms{host="relay", name=~"cloudflare-.*"}
-                           unless on(name) label_replace(label_replace(steer_excluded{host="relay"} == 1,
-                             "name", "cloudflare-$1", "addr", "exit-cdn-([0-9]+)"), "name", "cloudflare-1", "addr", "exit-cdn")
-                       )[30m:1m]) > 200,
-                       "signal", "RTT to Cloudflare (middle of the addresses in use), median over 30 min, ms")
           or label_set(quantile_over_time(0.5, probe_download_bytes_per_second{host="relay", group="forward"}[45m]) < 1500000,
                        "signal", "speed test median over 45 min, B/s")
         for: 5m
@@ -70,33 +58,20 @@ groups:
         labels: { severity: warning }
         annotations: { summary: "VPN slow (still working): {{ $labels.signal }} = {{ $value | printf \"%.4g\" }}" }
 
+      # The paths through the hop: exit-db (disguised as PostgreSQL, since 2026-12-17) and,
+      # until it is retired, exit-cdn-7 (plain TLS on the hop's port 443). The Cloudflare
+      # addresses (exit-cdn .. exit-cdn-6) are deprecated: kept for probing only, no alerts.
       - alert: AllExitPathsDown
-        expr: max(xray_observatory_alive{host="relay", tag=~"exit-.*"}) == 0
+        expr: max(xray_observatory_alive{host="relay", tag=~"exit-db.*|exit-cdn-7"}) == 0
         for: 2m
         labels: { severity: critical }
-        annotations: { summary: "Relay: every path to the exit failing health checks (Cloudflare and the hop)" }
+        annotations: { summary: "Relay: every path through the hop failing health checks" }
 
-      # exit-db: relay -> hop -> exit disguised as PostgreSQL (pg-tls, pg-front), since 2026-12.
-      # In the evenings, when Rostelecom throttles Cloudflare, it is the path that works.
       - alert: HopPathDown
         expr: max(xray_observatory_alive{host="relay", tag=~"exit-db.*"}) == 0
         for: 10m
         labels: { severity: warning }
         annotations: { summary: "Relay: the hop path (exit-db) failing health checks for 10+ minutes" }
-
-      # One exit-cdn* outbound per Cloudflare address; the balancer uses whichever work.
-      - alert: CloudflareAddressDown
-        expr: min(xray_observatory_alive{host="relay", tag=~"exit-cdn.*"}) == 0 and max(xray_observatory_alive{host="relay", tag=~"exit-cdn.*"}) == 1
-        for: 30m
-        labels: { severity: warning }
-        annotations: { summary: "Relay: a Cloudflare address failing health checks for 30+ minutes" }
-
-      # Connections to Cloudflare stuck with unacknowledged data (see the TCP panels).
-      - alert: CloudflareConnectionsStuck
-        expr: sum(tcp_peer_stuck_conns{host="relay", name=~"cloudflare-.*"}) > 0
-        for: 10m
-        labels: { severity: warning }
-        annotations: { summary: "Relay: connections to Cloudflare keep getting stuck (10+ minutes)" }
 
       # steer.py writes every 5 s; while it is down the balancer is back to picking at random
       # (its ExecStopPost puts every outbound back).

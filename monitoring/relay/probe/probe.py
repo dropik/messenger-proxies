@@ -37,12 +37,9 @@ TARGETS = {
 # OVH's test file. speed.cloudflare.com answers HTTP 429 once an address has fetched too
 # often, and it refuses single downloads over 25 MB.
 SPEED_URL = "https://proof.ovh.net/files/10Mb.dat"
-# Per-address tunnel tests. On bad evenings a tunnel through one Cloudflare address at a time
-# stops dead after 3-8 MB for a few minutes while the others run at full speed; health-check
-# pings and small pages often still get through, so only a multi-MB download shows it.
+# Per-path tunnel checks: a few small requests through each exit-* outbound's copy.
 TUNNEL_PAGE = "https://www.gstatic.com/generate_204"
 TUNNEL_PAGES = 3
-EVENING_MSK = (17, 1)      # downloads run 17:00-01:00 Moscow time, when the stalls happen
 
 
 def curl(proxy, url, timeout, detail=False):
@@ -125,41 +122,17 @@ def _pages(port):
     return ok, statistics.median(times)
 
 
-def cf_tunnels(addresses, side_file, every=5):
-    """Real tunnel traffic through each Cloudflare address. Every minute: a few small requests
-    per address (in parallel). In the evening window, every `every` minutes: a 10 MB download
-    through one address, taking turns, so each is measured about every 20 minutes (~1 GB a
-    day). The last download per address is kept in side_file so its gauges keep a value."""
+def cf_tunnels(addresses):
+    """Real tunnel traffic through each path (Cloudflare addresses and the hop). Every minute:
+    a few small requests per path (in parallel), on the probe's own connections, so a path out
+    of the balancer is still measured. Until 2026-12-17 there was also a 10 MB download per
+    Cloudflare address every evening, to catch the stalls there; Cloudflare is deprecated
+    since (the hop carries the users) and only these small checks are left."""
     if not addresses:
         return []
     tags = list(addresses)
     with ThreadPoolExecutor(len(tags)) as pool:
         pages = dict(zip(tags, pool.map(lambda t: _pages(addresses[t]["port"]), tags)))
-    try:
-        last = json.load(open(side_file))
-    except (OSError, ValueError):
-        last = {}
-    now = time.gmtime()
-    hour = (now.tm_hour + 3) % 24
-    start, end = EVENING_MSK
-    if (hour >= start or hour < end) and now.tm_min % every == 0:
-        tag = tags[((now.tm_hour * 60 + now.tm_min) // every) % len(tags)]
-        # A stalled download still counts, with whatever arrived: the stall is what we look for.
-        r = subprocess.run(
-            ["curl", "-s", "-o", "/dev/null", "--proxy", f"http://127.0.0.1:{addresses[tag]['port']}",
-             "--max-time", "30", "-w", "%{size_download} %{time_starttransfer} %{time_total}", SPEED_URL],
-            capture_output=True, text=True)
-        try:
-            size, first, total = (float(x) for x in r.stdout.split())
-        except ValueError:
-            size, first, total = 0.0, 0.0, 0.0
-        bps = size / (total - first) if total - first > 0.001 else 0.0
-        last[tag] = [round(bps), round(size), int(time.time())]
-        try:
-            with open(side_file, "w") as f:
-                json.dump(last, f)
-        except OSError:
-            pass
     lines = ["# HELP cloudflare_tunnel_page_ok Small requests through this Cloudflare address that succeeded",
              "# TYPE cloudflare_tunnel_page_ok gauge",
              "# HELP cloudflare_tunnel_page_seconds Median time of those requests (failures count as 10 s)",
@@ -167,18 +140,6 @@ def cf_tunnels(addresses, side_file, every=5):
     for tag, (ok, med) in pages.items():
         lines += [f'cloudflare_tunnel_page_ok{{addr="{tag}"}} {ok}',
                   f'cloudflare_tunnel_page_seconds{{addr="{tag}"}} {med:.3f}']
-    lines += ["# HELP cloudflare_tunnel_download_bytes_per_second Last 10 MB download through this address",
-              "# TYPE cloudflare_tunnel_download_bytes_per_second gauge",
-              "# HELP cloudflare_tunnel_download_bytes Bytes that arrived in that download (10 MB = complete)",
-              "# TYPE cloudflare_tunnel_download_bytes gauge",
-              "# HELP cloudflare_tunnel_download_timestamp_seconds When that download ran",
-              "# TYPE cloudflare_tunnel_download_timestamp_seconds gauge"]
-    for tag in tags:
-        if tag in last:
-            bps, size, ts = last[tag]
-            lines += [f'cloudflare_tunnel_download_bytes_per_second{{addr="{tag}"}} {bps}',
-                      f'cloudflare_tunnel_download_bytes{{addr="{tag}"}} {size}',
-                      f'cloudflare_tunnel_download_timestamp_seconds{{addr="{tag}"}} {ts}']
     return lines
 
 
@@ -236,7 +197,7 @@ def main():
     addresses = load_addresses(a.addresses) if a.addresses else {}
     if a.cdn_env:
         lines += cf_edges(a.cdn_env, addresses)
-    lines += cf_tunnels(addresses, a.out + ".tunnels")
+    lines += cf_tunnels(addresses)
     lines += ["# HELP probe_last_run_timestamp_seconds Last probe run",
               "# TYPE probe_last_run_timestamp_seconds gauge",
               f"probe_last_run_timestamp_seconds {int(time.time())}"]

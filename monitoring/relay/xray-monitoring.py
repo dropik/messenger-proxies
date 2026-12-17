@@ -5,10 +5,11 @@ Adds:
 - stats and a metrics endpoint (0.0.0.0:11111 in the container; compose publishes it on
   127.0.0.1 only)
 - "monitor-in": a localhost-only HTTP proxy inbound (port 10809) that vmagent uses to push
-  metrics. It goes out via mon-cdn* (Cloudflare, one copy of each exit-cdn* outbound) and
-  mon-db (a copy of exit-db, the PostgreSQL-disguised path through the hop), as the exit's
-  monitoring user; mon-cdn is the fallback when all of them answer slowly. Re-run whenever
-  the exit-* outbounds change, so every path has a twin.
+  metrics. Every exit-* outbound gets a twin (mon-cdn* for Cloudflare, mon-db for the
+  PostgreSQL-disguised path through the hop), using the exit's monitoring user; the monitor
+  balancer uses the twins of the users' balancer ("rest") members, and mon-cdn is the
+  fallback when all of them answer slowly. Re-run whenever the exit-* outbounds or the rest
+  balancer change.
 - probe users: probe@relay (routed like forward) and probe-direct@relay (routed like direct)
 - TCP keepalive on the client inbound: detect vanished clients in about 2 minutes
 - private destinations (geoip:private, geosite:private) blocked for client traffic
@@ -66,9 +67,14 @@ if "mon-" not in sel:
     sel.append("mon-")
 
 r = c["routing"]
+# The monitor balancer uses the twins of the users' balancer members (since 2026-12-17 only the
+# paths through the hop); mon-cdn, through Cloudflare, stays the fallback.
+rest = next(b for b in r["balancers"] if b["tag"] == "rest")
+msel = ["mon-" + x[len("exit-"):] for x in rest["selector"]]
 r["balancers"] = [b for b in r["balancers"] if b["tag"] != "monitor"] + [
-    {"tag": "monitor", "selector": ["mon-cdn", "mon-db"], "fallbackTag": "mon-cdn",
-     "strategy": {"type": "leastLoad", "settings": {"expected": len(mons), "maxRTT": "1000ms"}}}]
+    {"tag": "monitor", "selector": msel, "fallbackTag": "mon-cdn",
+     "strategy": {"type": "leastLoad", "settings": {
+         "expected": sum(1 for o in mons if o["tag"].startswith(tuple(msel))), "maxRTT": "1000ms"}}}]
 rules = [x for x in r["rules"] if x.get("inboundTag") not in (["monitor-in"], ["vless-in"])]
 for x in rules:
     if x.get("user") and "direct@relay" in x["user"] and "probe-direct@relay" not in x["user"]:
