@@ -142,10 +142,10 @@ state_timeline("Path health", 'xray_observatory_alive{host="relay",tag=~"exit-.*
                "{{tag}}", 0, 12, desc="exit-cdn / exit-cdn-2 = Cloudflare via the zone's two pinned IPs, "
                "exit-cdn-3 via a second address in pinned IP 1's /24 (188.114.98.1 until 2026-12-15), exit-cdn-4 via 188.114.96.1, exit-cdn-5/-6 via 104.24.53.57 / 104.21.110.57 (since 2026-12-16), mon-* = the monitoring push paths "
                "(until 2026-12-03, YouTube had its own yt-cf-* outbounds).")
-CF_TAGS = 'exit-cdn.*|yt-cf-.*'
+CF_TAGS = 'exit-cdn.*|exit-db.*|yt-cf-.*'   # every path to the exit (exit-db: through the hop)
 timeseries("Health check response time", [
-    target(f'min(xray_observatory_delay_ms{{host="relay",tag=~"{CF_TAGS}"}} > 0)', "Cloudflare, fastest", ref="A"),
-    target(f'max(xray_observatory_delay_ms{{host="relay",tag=~"{CF_TAGS}"}})', "Cloudflare, slowest", ref="B")],
+    target(f'min(xray_observatory_delay_ms{{host="relay",tag=~"{CF_TAGS}"}} > 0)', "Exit paths, fastest", ref="A"),
+    target(f'max(xray_observatory_delay_ms{{host="relay",tag=~"{CF_TAGS}"}})', "Exit paths, slowest", ref="B")],
     12, 12, unit="ms", names=["Cloudflare, fastest", "Cloudflare, slowest"],
     desc="Every Cloudflare outbound has its own connections. A gap between fastest and slowest means "
          "single connections are stalling while others work.")
@@ -239,7 +239,7 @@ nextrow(8)
 
 # ---------------------------------------------------------------- traffic
 row("Traffic through the relay")
-PATHS = [("Cloudflare", CF_TAGS), ("Direct (from Russia)", 'direct')]
+PATHS = [("Via Cloudflare or the hop", CF_TAGS), ("Direct (from Russia)", 'direct')]
 for i, (direction, title) in enumerate((("downlink", "Download to users, by path"),
                                         ("uplink", "Upload from users, by path"))):
     timeseries(title, [

@@ -74,7 +74,15 @@ groups:
         expr: max(xray_observatory_alive{host="relay", tag=~"exit-.*"}) == 0
         for: 2m
         labels: { severity: critical }
-        annotations: { summary: "Relay: every Cloudflare path failing health checks (no other CDN to fall back to)" }
+        annotations: { summary: "Relay: every path to the exit failing health checks (Cloudflare and the hop)" }
+
+      # exit-db: relay -> hop -> exit disguised as PostgreSQL (pg-tls, pg-front), since 2026-12.
+      # In the evenings, when Rostelecom throttles Cloudflare, it is the path that works.
+      - alert: HopPathDown
+        expr: max(xray_observatory_alive{host="relay", tag=~"exit-db.*"}) == 0
+        for: 10m
+        labels: { severity: warning }
+        annotations: { summary: "Relay: the hop path (exit-db) failing health checks for 10+ minutes" }
 
       # One exit-cdn* outbound per Cloudflare address; the balancer uses whichever work.
       - alert: CloudflareAddressDown

@@ -1,0 +1,13 @@
+# OpenSSL settings that make pg-front's TLS server match PostgreSQL 18's defaults.
+# PostgreSQL limits the key-exchange groups (ssl_groups = 'X25519:prime256v1'); Python 3.13's
+# ssl module cannot, so pg-front is started with OPENSSL_CONF pointing here.
+openssl_conf = pg_conf
+
+[pg_conf]
+ssl_conf = pg_ssl
+
+[pg_ssl]
+system_default = pg_tls
+
+[pg_tls]
+Groups = X25519:prime256v1

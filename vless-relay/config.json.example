@@ -81,6 +81,35 @@
       }
     },
     {
+      "tag": "exit-db",
+      "protocol": "vless",
+      "settings": {
+        "vnext": [
+          {
+            "address": "127.0.0.1",
+            "port": 15432,
+            "users": [{ "id": "RELAY_UUID", "encryption": "none" }]
+          }
+        ]
+      },
+      "streamSettings": {
+        "network": "xhttp",
+        "security": "tls",
+        "tlsSettings": {
+          "serverName": "",
+          "fingerprint": "chrome",
+          "alpn": ["h2"],
+          "pinnedPeerCertSha256": "PG_TLS_LOCAL_SHA256"
+        },
+        "xhttpSettings": {
+          "path": "/XHTTP_PATH",
+          "host": "CDN_HOSTNAME",
+          "mode": "stream-up",
+          "xmux": { "maxConcurrency": "2-4", "hMaxRequestTimes": "200-400", "hMaxReusableSecs": "600-900" }
+        }
+      }
+    },
+    {
       "tag": "exit-cdn-2",
       "protocol": "vless",
       "settings": {
@@ -159,7 +188,7 @@
     "balancers": [
       {
         "tag": "rest",
-        "selector": ["exit-cdn"],
+        "selector": ["exit-cdn", "exit-db"],
         "fallbackTag": "fallback-cdn",
         "strategy": { "type": "leastLoad", "settings": { "expected": 2, "maxRTT": "1000ms" } }
       }

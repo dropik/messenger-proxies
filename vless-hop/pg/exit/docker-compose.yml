@@ -1,0 +1,48 @@
+# Exit side of the PostgreSQL disguise (see ../README.md): pg-front on port 5432, which the
+# hop forwards from the relay, and a real PostgreSQL behind it on localhost only.
+# Both use the host network: pg-front reaches the exit's Xray at 127.0.0.1:8443 (published
+# by vless-exit), and port 5432 is opened to the hop only by ufw (setup.sh).
+x-logging: &logging
+  driver: json-file
+  options: { max-size: "20m", max-file: "3" }
+
+services:
+  pg-front:
+    image: python:3.13.18-slim-trixie   # pinned: its OpenSSL makes the server handshake
+    container_name: pg-front
+    restart: unless-stopped
+    logging: *logging
+    network_mode: host
+    environment:
+      - OPENSSL_CONF=/openssl-pg.cnf    # PostgreSQL's key-exchange groups
+    volumes:
+      - ../pg_front.py:/pg_front.py:ro
+      - ../openssl-pg.cnf:/openssl-pg.cnf:ro
+      - ./certs:/certs:ro
+    command: >-
+      python3 -u /pg_front.py --listen 0.0.0.0:5432 --cert /certs/server.crt --key /certs/server.key
+      --tunnel 127.0.0.1:8443 --postgres 127.0.0.1:55432
+    depends_on:
+      - pg-db
+    mem_limit: 60m
+
+  # A real PostgreSQL: whatever is not our tunnel gets its own answers (login prompt,
+  # "password authentication failed"). Empty, long random password, localhost only.
+  pg-db:
+    image: postgres:18.7-trixie
+    container_name: pg-db
+    restart: unless-stopped
+    logging: *logging
+    network_mode: host
+    environment:
+      - POSTGRES_PASSWORD_FILE=/run/secrets/pg-password
+    volumes:
+      - pgdata:/var/lib/postgresql
+      - ./password:/run/secrets/pg-password:ro
+    command: >-
+      postgres -c listen_addresses=127.0.0.1 -c port=55432
+      -c shared_buffers=32MB -c max_connections=20 -c ssl=off
+    mem_limit: 200m
+
+volumes:
+  pgdata:

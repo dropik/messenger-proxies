@@ -14,6 +14,7 @@ services:
       # monitoring (monitoring/relay): localhost only
       - "127.0.0.1:10809:10809/tcp"   # monitor-in: vmagent pushes metrics through the tunnel
       - "127.0.0.1:11111:11111/tcp"   # Xray metrics endpoint
+      - "127.0.0.1:15432:15432/tcp"   # pg-tls (below), for the monitoring probe's copy of exit-db
     volumes:
       - ./config.json:/etc/xray/config.json:ro
     extra_hosts:
@@ -30,6 +31,29 @@ services:
       - net.ipv4.tcp_slow_start_after_idle=0
     depends_on:
       - decoy
+
+  # The path to the exit through the hop, disguised as a PostgreSQL client (vless-hop/pg/).
+  # Xray's exit-db outbound dials 127.0.0.1:15432 with TLS; pg-tls opens a PostgreSQL TLS
+  # connection to the hop, which forwards it to pg-front on the exit. It shares vless-relay's
+  # network namespace, so steering sees its connection to the hop next to Xray's own; when
+  # vless-relay restarts it exits (--watch-netns) and is restarted into the new namespace.
+  # Optional: started only with COMPOSE_PROFILES=pg (and PG_UPSTREAM) in .env.
+  pg-tls:
+    image: python:3.13.18-slim-trixie   # pinned: its OpenSSL makes the ClientHello (see pg/README)
+    container_name: vless-pg-tls
+    restart: unless-stopped
+    profiles: [pg]
+    logging: *logging
+    network_mode: "service:vless-relay"
+    volumes:
+      - ../vless-hop/pg/pg_tls.py:/pg_tls.py:ro
+      - ./pg:/pg:ro                     # local.pem/local.key, exit.sha256 (pg-setup-relay.sh)
+    command: >-
+      python3 -u /pg_tls.py --listen 0.0.0.0:15432 --upstream ${PG_UPSTREAM:-unset:5432}
+      --pin-file /pg/exit.sha256 --local-cert /pg/local.pem --local-key /pg/local.key --watch-netns
+    depends_on:
+      - vless-relay
+    mem_limit: 60m
 
   # Local REALITY "dest". REALITY contacts dest on every connection, so a real
   # third-party site would eventually block the relay's IP.

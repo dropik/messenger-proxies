@@ -69,7 +69,7 @@ def curl(proxy, url, timeout, detail=False):
 
 
 def load_addresses(path):
-    """Outbound tag -> {"port", "ip"} as written by make-probe-client.py, in config order."""
+    """Outbound tag -> {"port", "ip", "dport", "hop"} as written by make-probe-client.py, in config order."""
     try:
         return json.load(open(path))
     except (OSError, ValueError):
@@ -80,13 +80,14 @@ def cf_edges(env_file, addresses, tries=3):
     """Which Cloudflare data centre each address reaches, and the TCP connect time there.
     The relay's provider spreads connections over several routes (one IP reaches FRA, AMS or ARN
     depending on the connection), and a bad route makes only the connections on it stall.
-    ip="1".."4" is the address's position (exit-cdn, exit-cdn-2, ...)."""
+    ip="1".."6" is the address's position (exit-cdn, exit-cdn-2, ...). Hops are skipped: they
+    reach the exit directly, so a trace request through them only fails at the exit."""
     try:
         env = dict(l.strip().split("=", 1) for l in open(env_file) if "=" in l and not l.startswith("#"))
         host = env["CDN_HOSTNAME"]
     except (OSError, KeyError):
         return []
-    ips = [a["ip"] for a in addresses.values()] or \
+    ips = [a["ip"] for a in addresses.values() if not a.get("hop")] or \
         [env[f"CDN_IP_{n}"] for n in (1, 2) if env.get(f"CDN_IP_{n}")]
     lines = ["# HELP cloudflare_edge_ok Trace requests through this Cloudflare address that succeeded (of 3)",
              "# TYPE cloudflare_edge_ok gauge",

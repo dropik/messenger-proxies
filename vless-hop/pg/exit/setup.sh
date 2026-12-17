@@ -1,0 +1,30 @@
+#!/bin/bash
+# Prepare the exit side of the PostgreSQL disguise. Run as root in this directory:
+#   ./setup.sh HOP_IP [CERT_NAME]
+# Creates (once) a self-signed certificate like a stock Debian PostgreSQL install's (RSA 2048,
+# 10 years, CN and subjectAltName = CERT_NAME, default pg-01), its pin certs/server.sha256
+# for the relay, and a random password for the real PostgreSQL; opens port 5432 to the hop
+# only. Prints no secrets. Then: docker compose up -d
+set -euo pipefail
+HOP_IP=${1:?usage: setup.sh HOP_IP [CERT_NAME]}
+CN=${2:-pg-01}
+cd "$(dirname "$0")"
+umask 077
+
+mkdir -p certs
+if [ ! -s certs/server.crt ]; then
+    openssl req -x509 -newkey rsa:2048 -nodes -sha256 -days 3650 -subj "/CN=$CN" \
+        -addext "subjectAltName=DNS:$CN" -keyout certs/server.key -out certs/server.crt 2>/dev/null
+    echo "certificate created (CN=$CN)"
+fi
+openssl x509 -in certs/server.crt -outform DER | sha256sum | cut -d' ' -f1 > certs/server.sha256
+echo "pin written to certs/server.sha256: copy it to the relay as vless-relay/pg/exit.sha256"
+
+if [ ! -s password ]; then
+    openssl rand -hex 24 > password
+    echo "password created"
+fi
+chown 999:999 password     # the postgres user in the image
+
+ufw allow proto tcp from "$HOP_IP" to any port 5432 comment pg-front >/dev/null
+echo "port 5432 open to the hop only"

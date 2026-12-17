@@ -2,7 +2,8 @@
 """Steer the relay's Cloudflare balancer by what the users' own traffic shows.
 
 Every 5 s it reads the kernel's TCP stats for the relay's connections to each Cloudflare
-address (the exit-cdn* outbounds' addresses, from probe-addresses.json). It sends no probes:
+address and hop (the exit-* outbounds' addresses and ports, from probe-addresses.json; for
+exit-db these are pg-tls's connections to the hop, in the same network namespace). It sends no probes:
 the signals come from the connections users are already using.
 
   waiting  connections where the relay sent data at least 1 s after it last received any,
@@ -84,7 +85,7 @@ class Steer:
     def __init__(self, a):
         self.a = a
         self.pid = None
-        self.addrs = {}                     # ip -> tag
+        self.addrs = {}                     # (ip, port) -> tag
         self.tags = []
         self.load_addresses()
         n = a.window // INTERVAL
@@ -100,7 +101,9 @@ class Steer:
 
     def load_addresses(self):
         d = json.load(open(self.a.addresses))
-        self.addrs = {v["ip"]: t for t, v in d.items()}
+        self.addrs = {(v["ip"], int(v.get("dport", 443))): t for t, v in d.items()}   # (ip, port) -> tag
+        ports = sorted({p for _, p in self.addrs}) or [443]
+        self.ss_filter = "( " + " or ".join(f"dport = :{p}" for p in ports) + " )"
         self.tags = sorted(d)
         self.hops = {t for t, v in d.items() if v.get("hop")}
 
@@ -125,16 +128,15 @@ class Steer:
             if self.pid is not None:        # Xray restarted: every outbound is back
                 self.reset_state()
             self.pid = pid
-        r = run(["nsenter", "-t", pid, "-n", "ss", "-Htin", "state", "established",
-                 "( dport = :443 )"])
+        r = run(["nsenter", "-t", pid, "-n", "ss", "-Htin", "state", "established", self.ss_filter])
         if r.returncode != 0:
             return None
         socks, cur = [], None
         for line in r.stdout.splitlines():
             if not line.startswith(("\t", " ")):
                 f = line.split()
-                peer = f[-1].rsplit(":", 1)[0].strip("[]").removeprefix("::ffff:")
-                tag = self.addrs.get(peer)
+                peer, port = f[-1].rsplit(":", 1)
+                tag = self.addrs.get((peer.strip("[]").removeprefix("::ffff:"), int(port)))
                 cur = [tag, hashlib.sha256(" ".join(f[-2:]).encode()).hexdigest()[:16], ""] if tag else None
                 if cur:
                     socks.append(cur)

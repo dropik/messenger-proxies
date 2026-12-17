@@ -1,20 +1,28 @@
 #!/bin/bash
-# Forward the hop's public TCP port to the exit, in the kernel (nftables DNAT + masquerade).
+# Forward the hop's public TCP ports to the exit, in the kernel (nftables DNAT + masquerade).
 # The hop never sees inside the tunnel: the relay's TLS session ends at the exit.
-# Only the relay may use it. Settings in /etc/hop-forward.env:
+# Only the relay may use them; anyone else finds the ports closed, as a database or service
+# should be configured. Settings in /etc/hop-forward.env:
 #   RELAY_IP=...      relay's public IPv4 (the only allowed source)
 #   EXIT_IP=...       exit's public IPv4
-#   EXIT_PORT=8443    exit's tunnel port
-#   LISTEN_PORT=443   port the relay connects to on the hop
+#   FORWARDS="443:8443 5432:5432"   hop port:exit port pairs
+#   (older form, still read when FORWARDS is unset: LISTEN_PORT=443, EXIT_PORT=8443)
 # Idempotent; run as root. Installed as /usr/local/sbin/hop-forward, run at boot by
-# hop-forward.service (after ufw). The exit must allow this hop's IP on EXIT_PORT
-# (/etc/cdn-only-firewall/extra-v4 there).
+# hop-forward.service (after ufw). The exit must allow this hop's IP on each exit port
+# (8443: /etc/cdn-only-firewall/extra-v4 there; 5432: ufw, see pg/README.md). A pair removed
+# from FORWARDS loses its nftables rule on the next run; delete its ufw route by hand.
 set -euo pipefail
 . /etc/hop-forward.env
 : "${RELAY_IP:?}" "${EXIT_IP:?}"
-EXIT_PORT=${EXIT_PORT:-8443}
-LISTEN_PORT=${LISTEN_PORT:-443}
+FORWARDS=${FORWARDS:-${LISTEN_PORT:-443}:${EXIT_PORT:-8443}}
 IF=$(ip route show default | awk '{print $5}' | head -n 1)
+PRE="" POST=""
+for f in $FORWARDS; do
+    l=${f%%:*} e=${f##*:}
+    [[ $l =~ ^[0-9]+$ && $e =~ ^[0-9]+$ ]] || { echo "bad pair in FORWARDS: $f" >&2; exit 1; }
+    PRE+="        iifname \"$IF\" ip saddr $RELAY_IP tcp dport $l dnat to $EXIT_IP:$e"$'\n'
+    POST+="        oifname \"$IF\" ip daddr $EXIT_IP tcp dport $e masquerade"$'\n'
+done
 
 echo 'net.ipv4.ip_forward = 1' > /etc/sysctl.d/91-hop-forward.conf
 sysctl -q -p /etc/sysctl.d/91-hop-forward.conf
@@ -25,12 +33,10 @@ delete table ip hopfwd
 table ip hopfwd {
     chain pre {
         type nat hook prerouting priority dstnat; policy accept;
-        iifname "$IF" ip saddr $RELAY_IP tcp dport $LISTEN_PORT dnat to $EXIT_IP:$EXIT_PORT
-    }
+$PRE    }
     chain post {
         type nat hook postrouting priority srcnat; policy accept;
-        oifname "$IF" ip daddr $EXIT_IP tcp dport $EXIT_PORT masquerade
-    }
+$POST    }
     chain mss {
         type filter hook forward priority mangle; policy accept;
         # keep the TCP segment size within the path MTU on both legs
@@ -39,6 +45,8 @@ table ip hopfwd {
 }
 EOF
 
-# ufw's FORWARD policy is deny: allow just this flow (replies pass as established)
-ufw route allow proto tcp from "$RELAY_IP" to "$EXIT_IP" port "$EXIT_PORT" comment hop-forward >/dev/null
-echo "forwarding $IF:$LISTEN_PORT (from relay only) -> exit:$EXIT_PORT"
+# ufw's FORWARD policy is deny: allow just these flows (replies pass as established)
+for f in $FORWARDS; do
+    ufw route allow proto tcp from "$RELAY_IP" to "$EXIT_IP" port "${f##*:}" comment hop-forward >/dev/null
+    echo "forwarding $IF:${f%%:*} (from relay only) -> exit:${f##*:}"
+done

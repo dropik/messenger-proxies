@@ -12,6 +12,9 @@ relay (RU) ──xhttp/TLS──▶ hop :443 ──TCP (kernel DNAT)──▶ ex
 The hop never decrypts anything: the relay's TLS session ends at the exit. It accepts only
 the relay's address, and the exit accepts the hop's address next to the CDN ranges.
 
+`pg/` disguises this leg as the relay's connection to a PostgreSQL database on port 5432
+(outbound `exit-db`), replacing the plain TLS one on port 443 once it has proven itself.
+
 ## Setup
 
 1. New VPS (Debian 13, KVM, 1 vCPU / 1 GB is plenty). From your machine, as root with the
@@ -28,7 +31,7 @@ the relay's address, and the exit accepts the hop's address next to the CDN rang
    ```bash
    sudo install -m 755 forward.sh /usr/local/sbin/hop-forward
    sudo install -m 644 hop-forward.service /etc/systemd/system/
-   printf 'RELAY_IP=RELAY_IP\nEXIT_IP=EXIT_IP\nEXIT_PORT=8443\nLISTEN_PORT=443\n' | sudo tee /etc/hop-forward.env
+   printf 'RELAY_IP=RELAY_IP\nEXIT_IP=EXIT_IP\nFORWARDS="443:8443"\n' | sudo tee /etc/hop-forward.env
    sudo systemctl daemon-reload && sudo systemctl enable --now hop-forward
    ```
 3. On the exit, allow the hop (`../vless-exit/firewall/cdn-only-firewall.sh` reads extra sources

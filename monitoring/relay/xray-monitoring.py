@@ -5,9 +5,10 @@ Adds:
 - stats and a metrics endpoint (0.0.0.0:11111 in the container; compose publishes it on
   127.0.0.1 only)
 - "monitor-in": a localhost-only HTTP proxy inbound (port 10809) that vmagent uses to push
-  metrics. It goes out via mon-cdn* (Cloudflare, one copy of each exit-cdn* outbound), as the
-  exit's monitoring user; mon-cdn is the fallback when all of them answer slowly. Re-run
-  whenever the exit-cdn* outbounds change, so every Cloudflare address has a twin.
+  metrics. It goes out via mon-cdn* (Cloudflare, one copy of each exit-cdn* outbound) and
+  mon-db (a copy of exit-db, the PostgreSQL-disguised path through the hop), as the exit's
+  monitoring user; mon-cdn is the fallback when all of them answer slowly. Re-run whenever
+  the exit-* outbounds change, so every path has a twin.
 - probe users: probe@relay (routed like forward) and probe-direct@relay (routed like direct)
 - TCP keepalive on the client inbound: detect vanished clients in about 2 minutes
 - private destinations (geoip:private, geosite:private) blocked for client traffic
@@ -49,8 +50,9 @@ c["inbounds"] = [i for i in c["inbounds"] if i["tag"] != "monitor-in"] + [
 
 ob = {o["tag"]: o for o in c["outbounds"]}
 mons = []
-# One monitoring twin per Cloudflare outbound (exit-cdn, exit-cdn-2 on the second address, ...).
-pairs = [(t, "mon-" + t[len("exit-"):]) for t in ob if t.startswith("exit-cdn")]
+# One monitoring twin per path: each Cloudflare outbound (exit-cdn, exit-cdn-2 on the second
+# address, ...) and exit-db (through the hop, disguised as PostgreSQL).
+pairs = [(t, "mon-" + t[len("exit-"):]) for t in ob if t.startswith(("exit-cdn", "exit-db"))]
 for src, tag in pairs:
     o = copy.deepcopy(ob[src])
     o["tag"] = tag
@@ -65,9 +67,8 @@ if "mon-" not in sel:
 
 r = c["routing"]
 r["balancers"] = [b for b in r["balancers"] if b["tag"] != "monitor"] + [
-    {"tag": "monitor", "selector": ["mon-cdn"], "fallbackTag": "mon-cdn",
-     "strategy": {"type": "leastLoad", "settings": {
-         "expected": sum(1 for o in mons if o["tag"].startswith("mon-cdn")), "maxRTT": "1000ms"}}}]
+    {"tag": "monitor", "selector": ["mon-cdn", "mon-db"], "fallbackTag": "mon-cdn",
+     "strategy": {"type": "leastLoad", "settings": {"expected": len(mons), "maxRTT": "1000ms"}}}]
 rules = [x for x in r["rules"] if x.get("inboundTag") not in (["monitor-in"], ["vless-in"])]
 for x in rules:
     if x.get("user") and "direct@relay" in x["user"] and "probe-direct@relay" not in x["user"]:
