@@ -22,8 +22,10 @@ does, and the channel binding (a hash of the certificate) checks out.
 Our tunnel is a login like any other: pg-tls logs in as the tunnel role (--tunnel-user), with
 its password, against that PostgreSQL. Once PostgreSQL has accepted it (AuthenticationOk, then
 ReadyForQuery), pg-front ends that session with a Terminate and passes the rest of the
-connection to the exit's Xray inbound (TLS, ALPN h2). Without the password nobody gets past
-PostgreSQL. Xray's flow-control messages toward the client are merged (h2_window.py).
+connection to the exit's Xray inbound (TLS, ALPN h2) when the client sends its first bytes,
+which may be minutes later: pg-tls logs in ahead and keeps connections in a pool. A client
+that leaves without using its connection (Terminate, as libpq sends) gets what PostgreSQL does
+then: close_notify and FIN. Without the password nobody gets past PostgreSQL. Xray's flow-control messages toward the client are merged (h2_window.py).
 
 Any other opening (plain StartupMessage, GSSENCRequest, CancelRequest, garbage) goes to the real
 PostgreSQL as it is. No addresses are logged.
@@ -41,9 +43,11 @@ SSL_REQUEST = 80877103
 # What PostgreSQL 18 (OpenSSL 3.5) sends when the client's ALPN list lacks "postgresql":
 # a plaintext fatal alert, no_application_protocol (120).
 ALERT_NO_APP_PROTOCOL = bytes.fromhex("15030300020278")
+TERMINATE = b"X\0\0\0\x04"
+POOLED_IDLE_MAX = 3600          # how long a logged-in tunnel connection may wait for its first use
 log = logging.getLogger("pg-front")
-stats = {"tunnel": 0, "postgres-tls": 0, "postgres-raw": 0, "refused-alpn": 0, "failed": 0,
-         "window-updates-in": 0, "window-updates-out": 0}
+stats = {"tunnel": 0, "tunnel-unused": 0, "postgres-tls": 0, "postgres-raw": 0, "refused-alpn": 0,
+         "failed": 0, "window-updates-in": 0, "window-updates-out": 0}
 
 
 def server_context(cert, key):
@@ -417,9 +421,13 @@ async def login_then_tunnel(tls, ur, uw, a, tctx):
         uw.write(b"X\0\0\0\x04")              # Terminate
         await uw.drain()
         uw.close()
-        first = await asyncio.wait_for(reader, 60)
+        first = await asyncio.wait_for(reader, POOLED_IDLE_MAX)
         if not first:
             raise ConnectionError("closed")
+        if first == TERMINATE:                # a pool closing a connection it did not use
+            await tls.close()
+            stats["tunnel-unused"] += 1
+            return
         tr, tw = await connect(a.tunnel, tctx)
         tw.write(first)
         await tw.drain()

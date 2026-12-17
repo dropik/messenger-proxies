@@ -19,7 +19,13 @@ relay: Xray exit-db ──TLS (local)──▶ pg-tls ──PostgreSQL+TLS──
   logs in as libpq does, as the tunnel role (`--db-user`, default `app`; password in
   `vless-relay/pg/db.password`): StartupMessage with user and database, SCRAM-SHA-256-PLUS with
   channel binding (which also proves the server knows the password), until ReadyForQuery; only
-  then does Xray's HTTP/2 flow. It shares
+  then does Xray's HTTP/2 flow. Connections come from a pool, as an application's database
+  pool keeps them (`--pool`, default 2): logged in ahead, so Xray's first data does not follow
+  the login at once and a new request skips the login's round trips; an unused one is closed
+  as libpq closes one (Terminate, close_notify) after 5-7 minutes and replaced. The pool's own
+  openings keep all new connections within `--max-opens` per `--open-window` (3 per 60 s:
+  four identical TLS handshakes to one server within a minute is a reported blocking
+  trigger); Xray's requests never wait for that. It shares
   vless-relay's network namespace, so steering and the collector see its connection to the
   hop like Xray's own; when vless-relay restarts it exits and Docker restarts it inside the
   new namespace (`--watch-netns`).
@@ -34,7 +40,9 @@ relay: Xray exit-db ──TLS (local)──▶ pg-tls ──PostgreSQL+TLS──
   uses the same certificate, so it offers SCRAM-SHA-256-PLUS and its channel binding checks
   out. pg-front reads along: when the tunnel role (`--tunnel-user`) has logged in, after
   PostgreSQL's AuthenticationOk and ReadyForQuery, it sends PostgreSQL a Terminate and passes
-  the rest of the connection to the exit's Xray at 127.0.0.1:8443. Without the role's password
+  the rest of the connection to the exit's Xray at 127.0.0.1:8443 once the client sends
+  something (a pooled connection may wait up to an hour; a client that leaves with a
+  Terminate gets close_notify and FIN, as from PostgreSQL). Without the role's password
   nobody gets past PostgreSQL. Any connection that does not start with TLS or an SSLRequest
   goes to that PostgreSQL as it is. The role and its empty database of the same name are made
   by **exit/initdb/tunnel-role.sh**.
@@ -74,9 +82,11 @@ Passive traffic shape, compared on the wire with psql and PostgreSQL 18.7 (2026-
   neither direction got slower (Xray's server windows are 1 MB, its client's 4 MB).
 - Still different: the TCP handshake on 5432 takes the relay-hop-exit round trip (~170 ms)
   while the hop's own replies (ping, port 22) take relay-hop (~80 ms); the remaining merged
-  flow-control records during transfers (a few dozen per 10 MB). Minor: pg-tls computes SCRAM in ~3 ms where libpq takes ~8-10 ms. A new
-  connection takes three more round trips than before (the login, ~0.5 s); Xray reuses its
-  connections for 10-15 minutes.
+  flow-control records during transfers (a few dozen per 10 MB). Minor: pg-tls computes SCRAM
+  in ~3 ms where libpq takes ~8-10 ms. With the pool, a request's first byte comes after one
+  round trip to the exit (0.39 s through a test client, 1.44 s when each connection logged in
+  first). Xray's xmux for exit-db allows 16-32 requests per connection and keeps each 30-60
+  minutes (`../../vless-relay/README.md`), so it rarely needs a new one.
 
 ## Setup
 

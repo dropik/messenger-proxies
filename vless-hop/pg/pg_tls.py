@@ -31,6 +31,18 @@ connection sends nothing), so a dead path is noticed by TCP_USER_TIMEOUT instead
 nothing on the wire: a connection whose data stays unacknowledged for 30 s is dropped. Xray's
 HTTP/2 flow-control messages toward the server are merged (h2_window.py): a few per transfer
 instead of one per 16 KB received.
+
+Connections to the hop come from a pool, as an application's database pool keeps them: a few
+are opened and logged in ahead (--pool), so the login is not followed at once by tunnel data
+and a new request does not wait for a login (about five round trips). The pool's own openings are
+paced: it tops up only while all new connections, Xray's included, stay within --max-opens in
+any --open-window seconds (three per 60 s by default: four identical TLS handshakes to one
+server within a minute is a reported blocking trigger), keeping one of those for Xray. Xray's
+requests never wait: when the pool is empty a connection is opened at once (a hard cap made
+requests wait up to two minutes, as Xray asks for several connections at a time). A pooled
+connection left unused for 5-7 minutes is closed the way libpq closes one (Terminate,
+close_notify) and replaced: idle connections stay short of middlebox state timeouts (8 min
+measured for TSPU in 2022), and a dead path is noticed before a request is put on it.
 """
 import argparse
 import asyncio
@@ -38,8 +50,11 @@ import base64
 import hashlib
 import hmac
 import logging
+import collections
 import os
+import random
 import socket
+import time
 import ssl
 import struct
 
@@ -48,6 +63,7 @@ from h2_window import WindowMerger
 SSL_REQUEST = struct.pack("!II", 8, 80877103)
 CLIENT_RECORD = 8196            # plaintext per TLS record toward the server (libpq's size)
 USER_TIMEOUT_MS = 30000
+TERMINATE = b"X\0\0\0\x04"
 log = logging.getLogger("pg-tls")
 
 
@@ -179,14 +195,11 @@ async def pipe(reader, writer, record=0, merger=None):
         writer.close()
 
 
-async def handle(lr, lw, a, ctx, pin, lctx):
-    peer = None
+async def open_upstream(a, ctx, pin):
+    """A connection to the hop that opens as libpq does, logged in; (reader, writer)."""
+    w = None
     try:
-        nodelay(lw)
-        if lctx:
-            await asyncio.wait_for(lw.start_tls(lctx), 10)
         r, w = await asyncio.wait_for(asyncio.open_connection(a.host, a.port), 10)
-        peer = w
         nodelay(w)
         w.get_extra_info("socket").setsockopt(socket.IPPROTO_TCP, socket.TCP_USER_TIMEOUT, USER_TIMEOUT_MS)
         w.write(SSL_REQUEST)
@@ -200,11 +213,121 @@ async def handle(lr, lw, a, ctx, pin, lctx):
             raise ConnectionError("server certificate does not match the pin")
         if a.password:
             await asyncio.wait_for(login(r, w, a.db_user.encode(), a.db_name.encode(), a.password, der), 20)
-    except (OSError, asyncio.TimeoutError, asyncio.IncompleteReadError, ssl.SSLError, LoginError) as e:
+        return r, w
+    except BaseException:
+        if w:
+            w.close()
+        raise
+
+
+UPSTREAM_ERRORS = (OSError, asyncio.TimeoutError, asyncio.IncompleteReadError, ssl.SSLError, LoginError)
+
+
+class Pool:
+    """Logged-in connections to the hop, opened ahead and paced (see the module docstring)."""
+
+    def __init__(self, a, ctx, pin):
+        self.a, self.ctx, self.pin = a, ctx, pin
+        self.ready = collections.deque()        # (reader, writer, watch task, retire handle)
+        self.opens = collections.deque()        # monotonic times of recent opens
+        self.filling = None
+        self.stats = collections.Counter()
+
+    def recent(self):
+        now = time.monotonic()
+        while self.opens and self.opens[0] <= now - self.a.open_window:
+            self.opens.popleft()
+        return now
+
+    async def slot(self, reserve=1):
+        """Wait until opening one more keeps all openings within --max-opens per --open-window,
+        with `reserve` of them left for Xray's requests."""
+        while True:
+            now = self.recent()
+            if len(self.opens) < self.a.max_opens - reserve:
+                self.opens.append(now)
+                return
+            await asyncio.sleep(self.opens[0] + self.a.open_window - now + 0.05)
+
+    async def take(self):
+        """A logged-in connection: a pooled one if one is alive, else a new one."""
+        while self.ready:
+            r, w, watch, retire = self.ready.popleft()
+            retire.cancel()
+            if not watch.done():
+                watch.cancel()
+                try:
+                    await watch
+                except asyncio.CancelledError:
+                    pass
+            if watch.cancelled():
+                self.stats["from-pool"] += 1
+                self.fill()
+                return r, w
+            w.close()                           # the server closed it, or sent something
+            self.stats["pool-dead"] += 1
+        self.opens.append(self.recent())        # Xray's request does not wait
+        if len(self.opens) > self.a.max_opens:
+            self.stats["over-pace"] += 1
+        self.fill()
+        r, w = await open_upstream(self.a, self.ctx, self.pin)
+        self.stats["opened-on-demand"] += 1
+        return r, w
+
+    def fill(self):
+        if self.a.pool and (self.filling is None or self.filling.done()):
+            self.filling = asyncio.create_task(self._fill())
+
+    async def _fill(self):
+        while len(self.ready) < self.a.pool:
+            await self.slot()                   # leave a slot for a request that finds none
+            try:
+                r, w = await open_upstream(self.a, self.ctx, self.pin)
+            except UPSTREAM_ERRORS as e:
+                self.stats["failed"] += 1
+                log.warning("pool: upstream failed: %s", e.__class__.__name__ if not str(e) else e)
+                await asyncio.sleep(10)
+                continue
+            self.stats["opened-ahead"] += 1
+            entry = [r, w, asyncio.create_task(r.read(1)), None]
+            entry[3] = asyncio.get_running_loop().call_later(
+                random.uniform(*self.a.pool_idle), lambda e=entry: asyncio.create_task(self.retire(e)))
+            self.ready.append(entry)
+
+    async def retire(self, entry):
+        """Close an unused pooled connection as libpq closes one, then replace it."""
+        try:
+            self.ready.remove(entry)
+        except ValueError:
+            return                              # taken meanwhile
+        r, w, watch, _ = entry
+        watch.cancel()
+        try:
+            w.write(TERMINATE)
+            await w.drain()
+        except (ConnectionError, ssl.SSLError):
+            pass
+        w.close()                               # close_notify, then FIN
+        self.stats["retired-idle"] += 1
+        self.fill()
+
+    async def report(self):
+        while True:
+            await asyncio.sleep(600)
+            log.info("upstream connections in the last 10 min: %s", dict(self.stats) or "none")
+            self.stats.clear()
+
+
+async def handle(lr, lw, pool, lctx):
+    try:
+        nodelay(lw)
+        if lctx:
+            await asyncio.wait_for(lw.start_tls(lctx), 10)
+        r, w = await pool.take()
+    except UPSTREAM_ERRORS as e:
+        pool.stats["failed"] += 1
         log.warning("upstream failed: %s", e.__class__.__name__ if not str(e) else e)
         lw.close()
-        if peer:
-            peer.close()
         return
     # Xray's client's flow-control messages are merged (h2_window.py)
     await asyncio.gather(pipe(lr, w, CLIENT_RECORD, WindowMerger(preface=True)), pipe(r, lw))
@@ -233,6 +356,10 @@ async def main():
     p.add_argument("--db-user", default="app", help="role to log in as before the tunnel")
     p.add_argument("--db-name", help="database (default: the role's name)")
     p.add_argument("--db-password-file", help="the role's password; without it, no login (old pg-front)")
+    p.add_argument("--pool", type=int, default=2, help="logged-in connections kept ready (0: none)")
+    p.add_argument("--max-opens", type=int, default=3, help="new connections at most per --open-window")
+    p.add_argument("--open-window", type=float, default=60.0, help="seconds")
+    p.add_argument("--pool-idle", default="300-420", help="seconds an unused pooled connection is kept (range)")
     p.add_argument("--watch-netns", action="store_true",
                    help="exit when the network namespace is gone (when sharing vless-relay's)")
     a = p.parse_args()
@@ -240,13 +367,20 @@ async def main():
     pin = open(a.pin_file).read().strip().lower() if a.pin_file else None
     a.db_name = a.db_name or a.db_user
     a.password = open(a.db_password_file, "rb").read().strip() if a.db_password_file else None
+    lo, _, hi = a.pool_idle.partition("-")
+    a.pool_idle = (float(lo), float(hi or lo))
+    a.max_opens = max(a.max_opens, 1)
     if not pin:
         log.warning("no pin: the server is not authenticated (testing only)")
     ctx = client_context()
     lctx = local_context(a.local_cert, a.local_key) if a.local_cert else None
     lhost, lport = a.listen.rsplit(":", 1)
-    server = await asyncio.start_server(lambda r, w: handle(r, w, a, ctx, pin, lctx), lhost, int(lport))
-    log.info("listening on %s, %s", a.listen, ssl.OPENSSL_VERSION)   # no addresses in the log
+    pool = Pool(a, ctx, pin)
+    server = await asyncio.start_server(lambda r, w: handle(r, w, pool, lctx), lhost, int(lport))
+    log.info("listening on %s, %s; pool %d, at most %d new connections per %g s",
+             a.listen, ssl.OPENSSL_VERSION, a.pool, a.max_opens, a.open_window)   # no addresses
+    pool.fill()
+    asyncio.create_task(pool.report())
     if a.watch_netns:
         asyncio.create_task(watch_netns())
     async with server:
