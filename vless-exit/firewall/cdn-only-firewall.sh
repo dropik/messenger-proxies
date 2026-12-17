@@ -10,6 +10,9 @@ set -e
 
 PORTS="${PORTS:-${PORT:-8443}}"
 RANGES="${RANGES:-/etc/cdn-only-firewall/ips-v4}"
+# Extra sources allowed besides the CDN (e.g. a forwarding hop), one address/CIDR per line.
+# Kept apart from RANGES because update-ranges.sh rewrites that file.
+EXTRA="${EXTRA:-/etc/cdn-only-firewall/extra-v4}"
 IF="${IF:-$(ip route show default | awk '{print $5; exit}')}"
 
 [ -s "$RANGES" ] || { echo "no ranges in $RANGES" >&2; exit 1; }
@@ -18,7 +21,7 @@ iptables -N DOCKER-USER 2>/dev/null || true
 for PORT in $PORTS; do
   CHAIN="CDN-ONLY-$PORT"
   iptables -N "$CHAIN" 2>/dev/null || iptables -F "$CHAIN"
-  grep -vE '^(#|$)' "$RANGES" | sort -u | while read -r net; do
+  { grep -vE '^(#|$)' "$RANGES"; [ -f "$EXTRA" ] && grep -vE '^(#|$)' "$EXTRA"; } | sort -u | while read -r net; do
     iptables -A "$CHAIN" -s "$net" -j RETURN
   done
   iptables -A "$CHAIN" -j DROP

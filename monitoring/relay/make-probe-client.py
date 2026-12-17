@@ -87,6 +87,10 @@ for o in c["outbounds"]:
     client["inbounds"].append({"tag": "in-" + o["tag"], "listen": "127.0.0.1", "port": port, "protocol": "http"})
     client["routing"]["rules"].append({"type": "field", "inboundTag": ["in-" + o["tag"]], "outboundTag": x["tag"]})
     addresses[o["tag"]] = {"port": port, "ip": ip}
+    # An outbound that pins the exit's own certificate goes straight to the exit through a
+    # forwarding hop, not through the CDN: steering judges it against its own limits.
+    if (o.get("streamSettings", {}).get("tlsSettings", {}).get("pinnedPeerCertSha256")):
+        addresses[o["tag"]]["hop"] = True
 
 old = os.umask(0o077)
 json.dump(client, open(out, "w"), indent=2)

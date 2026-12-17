@@ -1,0 +1,12 @@
+[Unit]
+Description=Forward the hop's port to the exit (nftables DNAT, relay only)
+After=network-online.target ufw.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/hop-forward
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

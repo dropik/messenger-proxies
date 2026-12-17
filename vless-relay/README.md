@@ -100,6 +100,16 @@ client ──REALITY/xhttp (SNI = WHITELISTED_SNI)──▶ relay :443
     three paths: 1 and 3 (TransTelecom, small branch), 5 and 6 (TransTelecom, main branch),
     2 and 4 (RETN, the passing link). The provider can move ranges between routes (it did on
     2026-12-15), so the paths need a recheck now and then.
+  - **A hop in Kazakhstan since 2026-12-17** (`exit-cdn-7`, see `../vless-hop/`). At about
+    13:12 MSK the relay's provider sent all its Cloudflare traffic (and most other foreign
+    traffic) through Rostelecom; TransTelecom vanished from every trace, and every Cloudflare
+    address, IPv6 included, froze on the first tunnel request. `exit-cdn-7` dials a forwarding
+    server in Almaty instead of Cloudflare (relay → Moscow exchange → hop, not Rostelecom),
+    which passes the TCP stream on to the exit; the TLS session still ends at the exit, whose
+    Cloudflare Origin certificate the outbound pins (`pinnedPeerCertSha256`, the SHA-256 of the
+    certificate). The name keeps the `exit-cdn` prefix so the balancer, steering, probe and
+    monitoring pick it up unchanged. Tested: 40 of 40 requests (median 0.37 s), 100 MB at
+    8.7 MB/s; round trip about 170 ms against about 70 ms through Cloudflare.
   - Fallback (when every outbound fails or answers in 1 s or more): `fallback-cdn`, a copy of
     `exit-cdn` outside the balancer's selector, so traffic stays on slow Cloudflare rather than
     going nowhere. It is a separate outbound because steering (below) may take `exit-cdn` out of

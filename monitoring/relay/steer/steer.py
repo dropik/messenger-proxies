@@ -22,7 +22,15 @@ An address is bad when, over the last 60 s, at least --wait-share of the samples
 connection, or its RTT is above --rtt-floor and --rtt-ratio times the median of the other
 addresses, for --confirm evaluations in a row; or when its probe check was bad --probe-bad-runs
 minutes in a row. If the probe check is bad on all but one address at once, the trouble is not
-about addresses (exit down, probe broken), and the probe signal is ignored.
+about addresses (exit down, probe broken), and the probe signal is ignored, unless the one
+that is fine is a hop (below): then the CDN is what failed.
+
+Hops (outbounds marked "hop" in probe-addresses.json: they reach the exit through a forwarding
+server instead of the CDN, since 2026-12-17) have a longer path, so they are never compared
+with the CDN addresses: a hop is bad on RTT only above --hop-rtt-floor, and its probe limits
+are --page-bad/--page-good plus --hop-page-extra. CDN addresses are compared only with each
+other. On 2026-12-17, with every Cloudflare address frozen, the RTT comparison took the only
+working path (the KZ hop) out within seconds.
 
 Shadow mode (the default) only reports what it would do. With --act it removes the excluded
 address's outbound from the running Xray through its API: new connections avoid it, open ones
@@ -94,6 +102,7 @@ class Steer:
         d = json.load(open(self.a.addresses))
         self.addrs = {v["ip"]: t for t, v in d.items()}
         self.tags = sorted(d)
+        self.hops = {t for t, v in d.items() if v.get("hop")}
 
     def reset_state(self):
         self.bad_run = {t: 0 for t in self.tags}
@@ -181,11 +190,14 @@ class Steer:
             return None
         return list(p)[-n:]
 
-    def probe_bad(self, run):
-        return run[1] < 3 or run[2] > self.a.page_bad
+    def extra(self, tag):
+        return self.a.hop_page_extra if tag in self.hops else 0.0
 
-    def probe_good(self, run):
-        return run[1] >= 3 and run[2] <= self.a.page_good
+    def probe_bad(self, run, tag):
+        return run[1] < 3 or run[2] > self.a.page_bad + self.extra(tag)
+
+    def probe_good(self, run, tag):
+        return run[1] >= 3 and run[2] <= self.a.page_good + self.extra(tag)
 
     # ---------------------------------------------------------------- decisions
     def evaluate(self, now):
@@ -210,12 +222,16 @@ class Steer:
             }
         bad = {}
         for tag, st in stats.items():
-            others = [o["rtt"] for t, o in stats.items() if t != tag and o["rtt"] is not None
-                      and t not in self.excluded]
-            ref = statistics.median(others) if others else None
             b_wait = st["full"] and st["share"] >= self.a.wait_share
-            b_rtt = (st["rtt"] is not None and ref is not None and st["rtt"] > self.a.rtt_floor
-                     and st["rtt"] > self.a.rtt_ratio * ref)
+            if tag in self.hops:
+                ref = None
+                b_rtt = st["rtt"] is not None and st["rtt"] > self.a.hop_rtt_floor
+            else:
+                others = [o["rtt"] for t, o in stats.items() if t != tag and o["rtt"] is not None
+                          and t not in self.excluded and t not in self.hops]
+                ref = statistics.median(others) if others else None
+                b_rtt = (st["rtt"] is not None and ref is not None and st["rtt"] > self.a.rtt_floor
+                         and st["rtt"] > self.a.rtt_ratio * ref)
             st["ref"] = ref
             bad[tag] = [b_wait, b_rtt, False]
             self.bad_run[tag] = self.bad_run[tag] + 1 if (b_wait or b_rtt) else 0
@@ -224,8 +240,9 @@ class Steer:
         pbad = {}
         for tag in self.tags:
             runs = self.probe_runs(tag, self.a.probe_bad_runs, t0)
-            pbad[tag] = bool(runs) and all(self.probe_bad(r) for r in runs)
-        if sum(pbad.values()) >= len(self.tags) - 1:
+            pbad[tag] = bool(runs) and all(self.probe_bad(r, tag) for r in runs)
+        fine = [t for t in self.tags if not pbad[t]]
+        if len(fine) <= 1 and not any(t in self.hops for t in fine):
             pbad = {t: False for t in self.tags}
         for tag in self.tags:
             bad[tag][2] = pbad[tag]
@@ -237,7 +254,7 @@ class Steer:
         for tag, (since, until) in list(self.excluded.items()):
             runs = self.probe_runs(tag, self.a.probe_good_runs, t0)
             if runs is not None:
-                ready = t0 - since >= self.a.min_out * 60 and all(self.probe_good(r) for r in runs)
+                ready = t0 - since >= self.a.min_out * 60 and all(self.probe_good(r, tag) for r in runs)
             else:
                 ready = t0 >= until
             if ready and self.apply("add", tag):
@@ -281,7 +298,7 @@ class Steer:
         best = None
         for tag in self.excluded:
             runs = self.probe_runs(tag, self.a.probe_good_runs, t0)
-            if runs and all(self.probe_good(r) for r in runs):
+            if runs and all(self.probe_good(r, tag) for r in runs):
                 if best is None or runs[-1][2] < best[1]:
                     best = (tag, runs[-1][2])
         return best and best[0]
@@ -395,6 +412,9 @@ def main():
     p.add_argument("--probe-file", default="/var/lib/node_exporter/textfile/probe.prom")
     p.add_argument("--page-bad", type=float, default=1.0, help="probe check slower than this (s) is bad")
     p.add_argument("--page-good", type=float, default=0.5, help="probe check at most this (s) is fine")
+    p.add_argument("--hop-rtt-floor", type=float, default=400, help="a hop is bad on RTT above this (ms)")
+    p.add_argument("--hop-page-extra", type=float, default=0.4,
+                   help="added to --page-bad/--page-good for hops (longer path)")
     p.add_argument("--probe-bad-runs", type=int, default=2, help="bad probe checks in a row to exclude")
     p.add_argument("--probe-good-runs", type=int, default=3, help="fine probe checks in a row to re-admit")
     p.add_argument("--min-out", type=int, default=5, help="minutes an excluded address stays out at least")
