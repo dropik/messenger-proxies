@@ -16,12 +16,14 @@ set -euo pipefail
 : "${RELAY_IP:?}" "${EXIT_IP:?}"
 FORWARDS=${FORWARDS:-${LISTEN_PORT:-443}:${EXIT_PORT:-8443}}
 IF=$(ip route show default | awk '{print $5}' | head -n 1)
-PRE="" POST=""
+PRE="" POST="" TTL=""
+HOP_TTL=$(sysctl -n net.ipv4.ip_default_ttl)
 for f in $FORWARDS; do
     l=${f%%:*} e=${f##*:}
     [[ $l =~ ^[0-9]+$ && $e =~ ^[0-9]+$ ]] || { echo "bad pair in FORWARDS: $f" >&2; exit 1; }
     PRE+="        iifname \"$IF\" ip saddr $RELAY_IP tcp dport $l dnat to $EXIT_IP:$e"$'\n'
     POST+="        oifname \"$IF\" ip daddr $EXIT_IP tcp dport $e masquerade"$'\n'
+    TTL+="        ip saddr $EXIT_IP tcp sport $e ip ttl set $HOP_TTL"$'\n'
 done
 
 echo 'net.ipv4.ip_forward = 1' > /etc/sysctl.d/91-hop-forward.conf
@@ -41,7 +43,9 @@ $POST    }
         type filter hook forward priority mangle; policy accept;
         # keep the TCP segment size within the path MTU on both legs
         tcp flags syn tcp option maxseg size set rt mtu
-    }
+        # the exit's replies leave with the hop's own initial TTL, as if the hop sent them:
+        # otherwise they arrive with fewer hops left than the hop's own packets (port 22, ping)
+$TTL    }
 }
 EOF
 

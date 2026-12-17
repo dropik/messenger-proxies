@@ -51,6 +51,18 @@ Known gap: a client that completes TLS and then sends the HTTP/2 preface reaches
 PostgreSQL (a path check would need HPACK decoding). PostgreSQL clients never send it, and the
 port is closed to everyone but the relay.
 
+Passive traffic shape, compared on the wire with psql and PostgreSQL 18.7 (2026-12-17):
+- Matched: TCP options and window; the hop sets its own initial TTL on the exit's replies
+  (`../forward.sh`), so they arrive like the hop's own packets; client TLS records at most 8218
+  bytes, as libpq's (pg-tls); server records of 16 KB, as PostgreSQL 18's; no keepalive on an
+  idle connection (Xray's HTTP/2 ping off: `hKeepAlivePeriod: -1` in the exit-db outbound's
+  xmux, `../../vless-relay/config.json.example`; pg-tls uses TCP_USER_TIMEOUT instead).
+- Still different: the TCP handshake on 5432 takes the relay-hop-exit round trip (~170 ms)
+  while the hop's own replies (ping, port 22) take relay-hop (~80 ms); after the handshake the
+  client sends ~3 KB at once (HTTP/2 opening) instead of a ~85-byte StartupMessage and the
+  SCRAM exchange; while one side receives a large transfer it keeps sending small HTTP/2
+  flow-control records, where a PostgreSQL receiver stays silent.
+
 ## Setup
 
 1. Exit: `sudo ./exit/setup.sh HOP_IP` (certificate, pin, the certificate's copy for the real

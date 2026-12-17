@@ -16,6 +16,13 @@ the ClientHello must match byte for byte except random values and key shares (ch
 With --local-cert/--local-key the local side is TLS too: Xray's xhttp keeps its own TLS
 (HTTP/2, multiplexed) as far as here, and only the plain HTTP/2 goes inside the PostgreSQL
 connection. Without TLS, xhttp falls back to HTTP/1.1, one connection per request.
+
+On the wire it also keeps to libpq's habits where the tunnel would differ: data toward the
+server goes in TLS records of at most 8196 bytes of plaintext (8218 on the wire, the size psql
+uses for uploads; a server sends 16 KB records, a libpq client never does). Xray's HTTP/2
+keepalive ping is turned off in the outbound (xmux hKeepAlivePeriod -1: an idle PostgreSQL
+connection sends nothing), so a dead path is noticed by TCP_USER_TIMEOUT instead, which puts
+nothing on the wire: a connection whose data stays unacknowledged for 30 s is dropped.
 """
 import argparse
 import asyncio
@@ -27,6 +34,8 @@ import ssl
 import struct
 
 SSL_REQUEST = struct.pack("!II", 8, 80877103)
+CLIENT_RECORD = 8196            # plaintext per TLS record toward the server (libpq's size)
+USER_TIMEOUT_MS = 30000
 log = logging.getLogger("pg-tls")
 
 
@@ -53,13 +62,19 @@ def nodelay(writer):
         s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)   # libpq sets it too
 
 
-async def pipe(reader, writer):
+async def pipe(reader, writer, record=0):
     try:
         while True:
             data = await reader.read(65536)
             if not data:
                 break
-            writer.write(data)
+            if record:
+                # one write per record: asyncio's TLS transport hands each write to OpenSSL
+                # separately, so each becomes its own TLS record
+                for i in range(0, len(data), record):
+                    writer.write(data[i:i + record])
+            else:
+                writer.write(data)
             await writer.drain()
     except (ConnectionError, ssl.SSLError, asyncio.IncompleteReadError):
         pass
@@ -76,6 +91,7 @@ async def handle(lr, lw, a, ctx, pin, lctx):
         r, w = await asyncio.wait_for(asyncio.open_connection(a.host, a.port), 10)
         peer = w
         nodelay(w)
+        w.get_extra_info("socket").setsockopt(socket.IPPROTO_TCP, socket.TCP_USER_TIMEOUT, USER_TIMEOUT_MS)
         w.write(SSL_REQUEST)
         await w.drain()
         answer = await asyncio.wait_for(r.readexactly(1), 10)
@@ -91,7 +107,7 @@ async def handle(lr, lw, a, ctx, pin, lctx):
         if peer:
             peer.close()
         return
-    await asyncio.gather(pipe(lr, w), pipe(r, lw))
+    await asyncio.gather(pipe(lr, w, CLIENT_RECORD), pipe(r, lw))
 
 
 async def watch_netns():
