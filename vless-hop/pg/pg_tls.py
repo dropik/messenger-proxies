@@ -28,7 +28,9 @@ server goes in TLS records of at most 8196 bytes of plaintext (8218 on the wire,
 uses for uploads; a server sends 16 KB records, a libpq client never does). Xray's HTTP/2
 keepalive ping is turned off in the outbound (xmux hKeepAlivePeriod -1: an idle PostgreSQL
 connection sends nothing), so a dead path is noticed by TCP_USER_TIMEOUT instead, which puts
-nothing on the wire: a connection whose data stays unacknowledged for 30 s is dropped.
+nothing on the wire: a connection whose data stays unacknowledged for 30 s is dropped. Xray's
+HTTP/2 flow-control messages toward the server are merged (h2_window.py): a few per transfer
+instead of one per 16 KB received.
 """
 import argparse
 import asyncio
@@ -40,6 +42,8 @@ import os
 import socket
 import ssl
 import struct
+
+from h2_window import WindowMerger
 
 SSL_REQUEST = struct.pack("!II", 8, 80877103)
 CLIENT_RECORD = 8196            # plaintext per TLS record toward the server (libpq's size)
@@ -151,12 +155,16 @@ def nodelay(writer):
         s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)   # libpq sets it too
 
 
-async def pipe(reader, writer, record=0):
+async def pipe(reader, writer, record=0, merger=None):
     try:
         while True:
             data = await reader.read(65536)
             if not data:
                 break
+            if merger:
+                data = merger.feed(data)
+                if not data:
+                    continue
             if record:
                 # one write per record: asyncio's TLS transport hands each write to OpenSSL
                 # separately, so each becomes its own TLS record
@@ -198,7 +206,8 @@ async def handle(lr, lw, a, ctx, pin, lctx):
         if peer:
             peer.close()
         return
-    await asyncio.gather(pipe(lr, w, CLIENT_RECORD), pipe(r, lw))
+    # Xray's client's flow-control messages are merged (h2_window.py)
+    await asyncio.gather(pipe(lr, w, CLIENT_RECORD, WindowMerger(preface=True)), pipe(r, lw))
 
 
 async def watch_netns():

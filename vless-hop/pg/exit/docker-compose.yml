@@ -19,6 +19,7 @@ services:
       - OPENSSL_CONF=/openssl-pg.cnf    # PostgreSQL's key-exchange groups
     volumes:
       - ../pg_front.py:/pg_front.py:ro
+      - ../h2_window.py:/h2_window.py:ro
       - ../openssl-pg.cnf:/openssl-pg.cnf:ro
       - ./certs:/certs:ro
     command: >-

@@ -23,7 +23,7 @@ Our tunnel is a login like any other: pg-tls logs in as the tunnel role (--tunne
 its password, against that PostgreSQL. Once PostgreSQL has accepted it (AuthenticationOk, then
 ReadyForQuery), pg-front ends that session with a Terminate and passes the rest of the
 connection to the exit's Xray inbound (TLS, ALPN h2). Without the password nobody gets past
-PostgreSQL.
+PostgreSQL. Xray's flow-control messages toward the client are merged (h2_window.py).
 
 Any other opening (plain StartupMessage, GSSENCRequest, CancelRequest, garbage) goes to the real
 PostgreSQL as it is. No addresses are logged.
@@ -35,12 +35,15 @@ import socket
 import ssl
 import struct
 
+from h2_window import WindowMerger
+
 SSL_REQUEST = 80877103
 # What PostgreSQL 18 (OpenSSL 3.5) sends when the client's ALPN list lacks "postgresql":
 # a plaintext fatal alert, no_application_protocol (120).
 ALERT_NO_APP_PROTOCOL = bytes.fromhex("15030300020278")
 log = logging.getLogger("pg-front")
-stats = {"tunnel": 0, "postgres-tls": 0, "postgres-raw": 0, "refused-alpn": 0, "failed": 0}
+stats = {"tunnel": 0, "postgres-tls": 0, "postgres-raw": 0, "refused-alpn": 0, "failed": 0,
+         "window-updates-in": 0, "window-updates-out": 0}
 
 
 def server_context(cert, key):
@@ -245,12 +248,16 @@ async def from_tls(tls, writer):
         writer.close()
 
 
-async def to_tls(reader, tls):
+async def to_tls(reader, tls, merger=None):
     try:
         while True:
             data = await reader.read(65536)
             if not data:
                 break
+            if merger:
+                data = merger.feed(data)
+                if not data:
+                    continue
             await tls.send(data)
     except (ConnectionError, ssl.SSLError):
         pass
@@ -423,7 +430,10 @@ async def login_then_tunnel(tls, ur, uw, a, tctx):
         stats["failed"] += 1
         return
     stats["tunnel"] += 1
-    await asyncio.gather(from_tls(tls, tw), to_tls(tr, tls))
+    merger = WindowMerger()             # Xray's server's flow-control messages (h2_window.py)
+    await asyncio.gather(from_tls(tls, tw), to_tls(tr, tls, merger))
+    stats["window-updates-in"] += merger.held
+    stats["window-updates-out"] += merger.sent
 
 
 async def report():

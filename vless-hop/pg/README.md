@@ -65,10 +65,16 @@ Passive traffic shape, compared on the wire with psql and PostgreSQL 18.7 (2026-
   bytes, as libpq's (pg-tls); server records of 16 KB, as PostgreSQL 18's; no keepalive on an
   idle connection (Xray's HTTP/2 ping off: `hKeepAlivePeriod: -1` in the exit-db outbound's
   xmux, `../../vless-relay/config.json.example`; pg-tls uses TCP_USER_TIMEOUT instead).
+- Reduced: HTTP/2 flow control. Go's HTTP/2 in Xray sends a WINDOW_UPDATE per ~16 KB received,
+  a stream of small records against the transfer where a PostgreSQL receiver stays silent.
+  **h2_window.py** (used by pg-tls for Xray's client, by pg-front for Xray's server) holds them
+  and sends their sums once a share of the window is owed, or in front of the next other frame:
+  a 10 MB download went from 676 small client records to 20, a 5 MB upload from about 400 small
+  server records to 80. It only delays what was granted; the share held is small enough that
+  neither direction got slower (Xray's server windows are 1 MB, its client's 4 MB).
 - Still different: the TCP handshake on 5432 takes the relay-hop-exit round trip (~170 ms)
-  while the hop's own replies (ping, port 22) take relay-hop (~80 ms); while one side receives
-  a large transfer it keeps sending small HTTP/2 flow-control records, where a PostgreSQL
-  receiver stays silent. Minor: pg-tls computes SCRAM in ~3 ms where libpq takes ~8-10 ms. A new
+  while the hop's own replies (ping, port 22) take relay-hop (~80 ms); the remaining merged
+  flow-control records during transfers (a few dozen per 10 MB). Minor: pg-tls computes SCRAM in ~3 ms where libpq takes ~8-10 ms. A new
   connection takes three more round trips than before (the login, ~0.5 s); Xray reuses its
   connections for 10-15 minutes.
 

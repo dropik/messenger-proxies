@@ -47,6 +47,7 @@ services:
     network_mode: "service:vless-relay"
     volumes:
       - ../vless-hop/pg/pg_tls.py:/pg_tls.py:ro
+      - ../vless-hop/pg/h2_window.py:/h2_window.py:ro
       - ./pg:/pg:ro                     # local.pem/key, exit.sha256, db.password (relay-setup.sh)
     command: >-
       python3 -u /pg_tls.py --listen 0.0.0.0:15432 --upstream ${PG_UPSTREAM:-unset:5432}
