@@ -19,29 +19,43 @@ relay: Xray exit-db ──TLS (local)──▶ pg-tls ──PostgreSQL+TLS──
   vless-relay's network namespace, so steering and the collector see its connection to the
   hop like Xray's own; when vless-relay restarts it exits and Docker restarts it inside the
   new namespace (`--watch-netns`).
-- **pg_front.py** (exit, `exit/docker-compose.yml`): answers the SSLRequest with `S` and
-  completes TLS with PostgreSQL's server settings (ciphers `HIGH:MEDIUM:+3DES:!aNULL`, server
-  preference, no session tickets, ALPN `postgresql`, groups from **openssl-pg.cnf**). If the
-  client then sends the HTTP/2 preface, the stream goes to the exit's Xray at 127.0.0.1:8443;
-  anything else, and any connection that does not start with an SSLRequest, goes to a real
-  PostgreSQL 18 on 127.0.0.1:55432 (empty, random password), which answers in its own words.
+- **pg_front.py** (exit, `exit/docker-compose.yml`): answers like PostgreSQL 18 with `ssl=on`.
+  It drives OpenSSL through memory BIOs with PostgreSQL's server settings (ciphers
+  `HIGH:MEDIUM:+3DES:!aNULL`, server preference, no session tickets, ALPN `postgresql`, groups
+  from **openssl-pg.cnf**), so the edge cases match too: direct TLS (PostgreSQL 17+
+  `sslnegotiation=direct`, closed after the handshake without ALPN `postgresql`), the fatal
+  alert for any other ALPN, OpenSSL's own alerts, and a reset when bytes that arrived after TLS
+  began are left unread. If the client then sends the HTTP/2 preface, the stream goes to the
+  exit's Xray at 127.0.0.1:8443; anything else goes over TLS to a real PostgreSQL 18 on
+  127.0.0.1:55432 (empty, random password, password auth for every connection) that uses the
+  same certificate, so it offers SCRAM-SHA-256-PLUS and its channel binding checks out. Any
+  connection that does not start with TLS or an SSLRequest goes to that PostgreSQL as it is.
   Logs one line of counts every 10 minutes, no addresses.
 
-Verified on 2026-12-17 (python:3.13.18 / OpenSSL 3.5.9; psql 18.7 / OpenSSL 3.5.10):
-pg-tls's ClientHello is byte-for-byte `psql`'s (after masking random values and key shares);
-pg-front's ServerHello and every TLS record size match PostgreSQL 18's for a `psql` login,
-and for `openssl s_client` with P-256 only, P-384 only (both refuse), TLS 1.2, AES128-SHA and
-ALPN. A loopback tunnel carried 16 MB/s on one CPU core (Python), every request on one
-connection. Re-check after changing either image: their OpenSSL builds make the handshakes.
+Verified on 2026-12-17 (python:3.13.18 / OpenSSL 3.5.9; PostgreSQL and psql 18.7 / OpenSSL
+3.5.10):
+- pg-tls's ClientHello is byte-for-byte `psql`'s (after masking random values and key shares).
+- Against a real PostgreSQL 18.7 with `ssl=on`, every server byte and how the connection ends
+  (FIN, reset) match for: SSLRequest with ALPN `postgresql`, other ALPN, none, a list with
+  both; direct TLS with each of those; garbage after the SSLRequest (separately and in the same
+  packet); an SSLRequest and ClientHello in one packet; a TLS header followed by garbage. Also
+  `psql` with TLS, without, with direct TLS and with GSS encryption; `openssl s_client` with
+  P-256 only, P-384 only, TLS 1.2, AES128-SHA; raw HTTP, random bytes, CancelRequest,
+  GSSENCRequest, an idle connection (closed after 60 s); and `nmap -sV` ("PostgreSQL DB 9.6.0
+  or later" for both). A login with `channel_binding=require` succeeds through pg-front.
+- A loopback tunnel carried 19 MB/s on one CPU core, every request on one connection.
 
-Known gap: a client that completes TLS and then speaks HTTP/2 reaches Xray, not PostgreSQL
-(a path check would need HPACK decoding). Only someone who already suspects the port would
-try that, and the port is closed to everyone but the relay.
+Re-check after changing any of the images: their OpenSSL builds make the handshakes.
+
+Known gap: a client that completes TLS and then sends the HTTP/2 preface reaches Xray, not
+PostgreSQL (a path check would need HPACK decoding). PostgreSQL clients never send it, and the
+port is closed to everyone but the relay.
 
 ## Setup
 
-1. Exit: `sudo ./exit/setup.sh HOP_IP` (certificate, pin, password, ufw rule for 5432 from
-   the hop only), then `cd exit && sudo docker compose up -d`.
+1. Exit: `sudo ./exit/setup.sh HOP_IP` (certificate, pin, the certificate's copy for the real
+   PostgreSQL, password, ufw rule for 5432 from the hop only), then
+   `cd exit && sudo docker compose up -d`.
 2. Hop: `FORWARDS="443:8443 5432:5432"` in `/etc/hop-forward.env` (see `../forward.sh`), then
    `sudo systemctl restart hop-forward`.
 3. Relay: `vless-hop/pg/relay-setup.sh /root/messenger-proxies/vless-relay`; copy the exit's

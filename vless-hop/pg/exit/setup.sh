@@ -3,8 +3,9 @@
 #   ./setup.sh HOP_IP [CERT_NAME]
 # Creates (once) a self-signed certificate like a stock Debian PostgreSQL install's (RSA 2048,
 # 10 years, CN and subjectAltName = CERT_NAME, default pg-01), its pin certs/server.sha256
-# for the relay, and a random password for the real PostgreSQL; opens port 5432 to the hop
-# only. Prints no secrets. Then: docker compose up -d
+# for the relay, a copy of it for the real PostgreSQL (certs-db/), and a random password for
+# that PostgreSQL; opens port 5432 to the hop only. Prints no secrets. Then:
+# docker compose up -d
 set -euo pipefail
 HOP_IP=${1:?usage: setup.sh HOP_IP [CERT_NAME]}
 CN=${2:-pg-01}
@@ -18,6 +19,11 @@ if [ ! -s certs/server.crt ]; then
     echo "certificate created (CN=$CN)"
 fi
 openssl x509 -in certs/server.crt -outform DER | sha256sum | cut -d' ' -f1 > certs/server.sha256
+# The real PostgreSQL behind pg-front uses the same certificate (owned by its postgres user), so
+# its SCRAM-SHA-256-PLUS channel binding matches the certificate clients see.
+mkdir -p certs-db
+cp certs/server.crt certs/server.key certs-db/
+chown -R 999:999 certs-db
 echo "pin written to certs/server.sha256: copy it to the relay as vless-relay/pg/exit.sha256"
 
 if [ ! -s password ]; then

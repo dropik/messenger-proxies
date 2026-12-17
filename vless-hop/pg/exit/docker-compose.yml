@@ -29,7 +29,8 @@ services:
     mem_limit: 60m
 
   # A real PostgreSQL: whatever is not our tunnel gets its own answers (login prompt,
-  # "password authentication failed"). Empty, long random password, localhost only.
+  # "password authentication failed"). Empty, long random password, localhost only. pg-front
+  # talks TLS to it, with the same certificate it shows clients.
   pg-db:
     image: postgres:18.7-trixie
     container_name: pg-db
@@ -44,9 +45,11 @@ services:
     volumes:
       - pgdata:/var/lib/postgresql
       - ./password:/run/secrets/pg-password:ro
+      - ./certs-db:/certs:ro            # pg-front's certificate (setup.sh): channel binding matches
     command: >-
       postgres -c listen_addresses=127.0.0.1 -c port=55432
-      -c shared_buffers=32MB -c max_connections=20 -c ssl=off
+      -c shared_buffers=32MB -c max_connections=20
+      -c ssl=on -c ssl_cert_file=/certs/server.crt -c ssl_key_file=/certs/server.key
     mem_limit: 200m
 
 volumes:
