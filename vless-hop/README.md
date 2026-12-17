@@ -2,7 +2,8 @@
 
 A small VPS outside Russia that passes the relay's tunnel straight on to the exit, for when
 the CDN path is unusable from the relay (since 2026-12-17 the relay's provider routes all
-Cloudflare traffic through Rostelecom, where tunnels freeze).
+Cloudflare traffic through Rostelecom, which throttles connections carrying our domain's name;
+see `../vless-relay/README.md`).
 
 ```
 relay (RU) ──xhttp/TLS──▶ hop :443 ──TCP (kernel DNAT)──▶ exit :8443 ──▶ internet
@@ -38,7 +39,9 @@ the relay's address, and the exit accepts the hop's address next to the CDN rang
    ```
 4. On the relay, a copy of `exit-cdn` with `address` HOP_IP, `port` 443 and, in `tlsSettings`,
    `pinnedPeerCertSha256` = the SHA-256 (hex) of the exit's certificate in DER form:
-   `openssl x509 -in certs/cert.pem -outform der | sha256sum`. Name it `exit-cdn-N` so the
+   `openssl x509 -in certs/cert.pem -outform der | sha256sum`; `serverName` empty (no SNI in
+   the handshake, so our domain never shows on this leg) and the hostname moved to
+   `xhttpSettings.host`, inside TLS. Name it `exit-cdn-N` so the
    balancer, steering, probe and monitoring include it; then re-run
    `../monitoring/relay/xray-monitoring.py` and `make-probe-client.py`, add a collector peer,
    restart `mon-probe` and `monitoring-steer`. `make-probe-client.py` marks pinned outbounds

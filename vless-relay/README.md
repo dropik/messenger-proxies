@@ -110,6 +110,21 @@ client ──REALITY/xhttp (SNI = WHITELISTED_SNI)──▶ relay :443
     certificate). The name keeps the `exit-cdn` prefix so the balancer, steering, probe and
     monitoring pick it up unchanged. Tested: 40 of 40 requests (median 0.37 s), 100 MB at
     8.7 MB/s; round trip about 170 ms against about 70 ms through Cloudflare.
+  - **It is our domain, not Cloudflare** (tested 2026-12-17 afternoon). From the relay, through
+    the very addresses the tunnel uses, Cloudflare itself is fast: 20 MB downloads at about
+    23 MB/s, Docker image pulls, 30 of 30 requests on one connection to another site. What
+    stalls is anything whose TLS server name (SNI) is in our zone: our hostname, any other
+    name in the zone, the zone apex. A first small request passes, then the connection stops
+    (even Cloudflare's own `/cdn-cgi/trace`, 4 of 10 on one connection; uploads freeze at about
+    130 KB), and the tunnel dies on its first request whatever the TLS fingerprint (Chrome,
+    Firefox, Safari, Go) or xhttp mode. From the exit, through Cloudflare, all of it passes.
+    So it is throttling by server name on the Rostelecom path (the technique used on YouTube),
+    not a byte cap and not tunnel detection. Cloudflare refuses another zone's name in the SNI
+    with ours in `Host` (403), so a new domain is the way back to Cloudflare.
+  - **So the hop sends no server name** (since 2026-12-17 14:49 UTC): `exit-cdn-7` has
+    `serverName` empty, which Xray leaves out of the handshake when the address is an IP, and
+    our hostname only in `xhttpSettings.host`, inside TLS. The exit has one certificate and
+    accepts any name; the pin, not the name, authenticates it.
   - Fallback (when every outbound fails or answers in 1 s or more): `fallback-cdn`, a copy of
     `exit-cdn` outside the balancer's selector, so traffic stays on slow Cloudflare rather than
     going nowhere. It is a separate outbound because steering (below) may take `exit-cdn` out of
