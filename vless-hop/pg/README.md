@@ -130,3 +130,39 @@ Passive traffic shape, compared on the wire with psql and PostgreSQL 18.7 (2026-
 4. Monitoring on the relay: re-run `../../monitoring/relay/xray-monitoring.py` (twin `mon-db`)
    and `make-probe-client.py` (probe copy; reads `PG_UPSTREAM` for steering), add a collector
    peer `--peers database=vless-relay=dst:HOP_IP`, restart `mon-probe` and `monitoring-steer`.
+
+### Several hops
+
+Each hop is a path of its own: pg-tls serves the n-th address of `PG_UPSTREAM` (from 0) on
+port 15432 + n, the relay has one outbound per hop (`exit-db`, `exit-db-2`, ...), the users'
+balancer spreads new connections over every hop that passes its health check, and steering
+takes a hop that stalls out until its probe check is fine again. All hops forward to the same
+pg-front, so the certificate, pin and passwords stay as they are. Each hop keeps its own pool
+and pacing, like an application with a primary and a replica. Up to four hops (the ports
+compose publishes for the probe).
+
+To add a hop (set it up as in `../README.md` first; on the exit nothing else changes):
+
+1. Exit: `sudo ./exit/setup.sh NEW_HOP_IP` (adds the ufw rule for 5432; keeps the
+   certificate and passwords).
+2. Relay, in `vless-relay`: append it to `.env`'s list,
+   `PG_UPSTREAM=HOP1_IP:5432,NEW_HOP_IP:5432` (the order fixes which outbound is which: keep
+   existing hops in place), then
+   ```bash
+   python3 ../vless-hop/pg/relay-hops.py config.json          # exit-db-2 ...; writes config.json.new
+   mv config.json.new config.json
+   python3 ../monitoring/relay/xray-monitoring.py config.json # mon-db-2 ...; writes config.json.new
+   docker run --rm -v $PWD/config.json.new:/c.json:ro teddysun/xray:26.10.31 xray run -test -c /c.json
+   mv config.json.new config.json && docker compose up -d     # recreates pg-tls (and Xray)
+   python3 ../monitoring/relay/make-probe-client.py config.json subscription/subs.json
+   ```
+   then add a collector peer per hop (`--peers database-2=vless-relay=dst:NEW_HOP_IP` in
+   `/etc/monitoring/collect.env`) and restart `mon-probe` and `monitoring-steer`.
+3. Check: `exit-db-2` alive in Xray's observatory and the probe's `cloudflare_tunnel_page_ok`,
+   and a sustained download through it before users rely on it. Alerts: `HopDown` (warning)
+   when one of several hops fails, `AllExitPathsDown` (critical) when all do.
+
+To remove one, take it out of `PG_UPSTREAM` and run the same steps (relay-hops.py drops the
+outbounds past the list's end; removing a hop from the middle renumbers the ones after it),
+remove its collector peer, and on the exit
+`sudo ufw delete allow proto tcp from OLD_HOP_IP to any port 5432`.

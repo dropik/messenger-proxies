@@ -14,7 +14,7 @@ services:
       # monitoring (monitoring/relay): localhost only
       - "127.0.0.1:10809:10809/tcp"   # monitor-in: vmagent pushes metrics through the tunnel
       - "127.0.0.1:11111:11111/tcp"   # Xray metrics endpoint
-      - "127.0.0.1:15432:15432/tcp"   # pg-tls (below), for the monitoring probe's copy of exit-db
+      - "127.0.0.1:15432-15435:15432-15435/tcp"   # pg-tls (below), one port per hop, for the probe's copies of exit-db*
     volumes:
       - ./config.json:/etc/xray/config.json:ro
     extra_hosts:
@@ -34,7 +34,9 @@ services:
 
   # The path to the exit through the hop, disguised as a PostgreSQL client (vless-hop/pg/).
   # Xray's exit-db outbound dials 127.0.0.1:15432 with TLS; pg-tls opens a PostgreSQL TLS
-  # connection to the hop, which forwards it to pg-front on the exit. It shares vless-relay's
+  # connection to the hop, which forwards it to pg-front on the exit. With several hops
+  # (PG_UPSTREAM=HOP1:5432,HOP2:5432) the n-th is on 15432 + n, dialled by exit-db-(n+1)
+  # (vless-hop/pg/relay-hops.py writes those outbounds); up to four, as published above. It shares vless-relay's
   # network namespace, so steering sees its connection to the hop next to Xray's own; when
   # vless-relay restarts it exits (--watch-netns) and is restarted into the new namespace.
   # Optional: started only with COMPOSE_PROFILES=pg (and PG_UPSTREAM) in .env.

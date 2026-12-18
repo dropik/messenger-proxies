@@ -30,10 +30,11 @@ about addresses (exit down, probe broken), and the probe signal is ignored, unle
 that is fine is a hop (below): then the CDN is what failed.
 
 Hops (outbounds marked "hop" in probe-addresses.json: they reach the exit through a forwarding
-server instead of the CDN, since 2026-12-17) have a longer path, so they are never compared
-with the CDN addresses: a hop is bad on RTT only above --hop-rtt-floor, and its probe limits
-are --page-bad/--page-good plus --hop-page-extra. CDN addresses are compared only with each
-other. On 2026-12-17, with every Cloudflare address frozen, the RTT comparison took the only
+server instead of the CDN, since 2026-12-17; exit-db, exit-db-2, ... one per hop) have a longer
+path, so they are never compared with the CDN addresses or with each other (hops in different
+countries have different round trips): a hop is bad on RTT only above --hop-rtt-floor, and its
+probe limits are --page-bad/--page-good plus --hop-page-extra. CDN addresses are compared only
+with each other. On 2026-12-17, with every Cloudflare address frozen, the RTT comparison took the only
 working path (the KZ hop) out within seconds.
 
 Shadow mode (the default) only reports what it would do. With --act it removes the excluded
@@ -420,7 +421,9 @@ def main():
     p.add_argument("--rtt-floor", type=float, default=150)
     p.add_argument("--rtt-ratio", type=float, default=2.0)
     p.add_argument("--confirm", type=int, default=3, help="bad evaluations in a row before excluding")
-    p.add_argument("--min-keep", type=int, default=2)
+    # 1 since the balancer holds only the hops: with two hops, one that stalls goes out and the
+    # other carries everyone (with 2, nothing could ever be taken out of a two-hop balancer).
+    p.add_argument("--min-keep", type=int, default=1)
     p.add_argument("--hold", type=int, default=10,
                    help="minutes out before trying again, when there are no fresh probe results")
     p.add_argument("--hold-max", type=int, default=60)

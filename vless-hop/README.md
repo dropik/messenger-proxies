@@ -48,9 +48,21 @@ name); it was retired once exit-db had proven itself, so the hop shows only the 
    steering judges hops on their own limits, `--hop-rtt-floor` and `--hop-page-extra`, instead
    of against the CDN addresses).
 
+   Several hops: set each one up the same way (same `RELAY_IP` and `EXIT_IP`), then
+   `pg/README.md`, Several hops.
+
 ## Choosing a provider
 
 The relay's network decides what is reachable: international hosting networks (OVH, Hetzner,
 M247, ...) were unreachable from it on 2026-11-28, local providers with their own network were
 fine. Before buying, test the provider's own network from the relay (sustained downloads from
 its speed-test server); after, run a real tunnel through the hop before users get it.
+
+For a second or third hop what counts is not the number of addresses but how differently they
+can be blocked: a different provider (a block of one provider's network takes all its
+addresses), and a different route out of the relay's network. Look at the route with
+`mtr -z -T -P 443` from the relay: the first hop reached the exit through the Moscow exchange
+straight into its provider; prefer hops whose route avoids the carrier that throttled
+Cloudflare (on 2026-12-18 some providers in the same country went through it, others did not).
+Hops in different countries suit the disguise: an application's primary and replica often sit
+in different data centres.

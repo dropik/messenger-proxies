@@ -67,6 +67,17 @@ groups:
         labels: { severity: critical }
         annotations: { summary: "Relay: the path through the hop (exit-db) failing health checks" }
 
+      # With several hops (exit-db, exit-db-2, ...) one failing still leaves the users a path, so
+      # it is only a warning; with one hop AllExitPathsDown above says it already.
+      - alert: HopDown
+        expr: |
+          (xray_observatory_alive{host="relay", tag=~"exit-db.*"} == 0)
+          and on() count(xray_observatory_alive{host="relay", tag=~"exit-db.*"}) > 1
+          and on() max(xray_observatory_alive{host="relay", tag=~"exit-db.*"}) == 1
+        for: 10m
+        labels: { severity: warning }
+        annotations: { summary: "Relay: hop path {{ $labels.tag }} failing health checks (others still working)" }
+
       # steer.py writes every 5 s; while it is down the balancer is back to picking at random
       # (its ExecStopPost puts every outbound back).
       - alert: SteerStale

@@ -57,6 +57,12 @@ With --schedule 120-220 as well, a PING also goes out whenever nothing else did 
 the sites' delays, then sets the timing the detector sees (the traffic schedule the paper
 proposes). It stops 60 s after the last real traffic, so an idle connection stays silent;
 in use it costs about 1.3 KB/s (both directions together).
+
+Several hops: --upstream takes a comma-separated list. The n-th hop (counting from 0) is served
+on the --listen port + n, so the relay has one Xray outbound per hop (exit-db on 15432, exit-db-2
+on 15433, ...: relay-hops.py writes them) and its balancer and steering treat each hop as a path
+of its own. Every hop forwards to the same pg-front, so the pin and the login are the same; each
+hop has its own pool and its own pacing, as an application keeps one pool per database server.
 """
 import argparse
 import asyncio
@@ -209,11 +215,11 @@ async def pipe(reader, writer, record=0, merger=None):
         writer.close()
 
 
-async def open_upstream(a, ctx, pin):
-    """A connection to the hop that opens as libpq does, logged in; (reader, writer)."""
+async def open_upstream(a, ctx, pin, host, port):
+    """A connection to a hop that opens as libpq does, logged in; (reader, writer)."""
     w = None
     try:
-        r, w = await asyncio.wait_for(asyncio.open_connection(a.host, a.port), 10)
+        r, w = await asyncio.wait_for(asyncio.open_connection(host, port), 10)
         nodelay(w)
         w.get_extra_info("socket").setsockopt(socket.IPPROTO_TCP, socket.TCP_USER_TIMEOUT, USER_TIMEOUT_MS)
         w.write(SSL_REQUEST)
@@ -238,10 +244,11 @@ UPSTREAM_ERRORS = (OSError, asyncio.TimeoutError, asyncio.IncompleteReadError, s
 
 
 class Pool:
-    """Logged-in connections to the hop, opened ahead and paced (see the module docstring)."""
+    """Logged-in connections to one hop, opened ahead and paced (see the module docstring)."""
 
-    def __init__(self, a, ctx, pin):
+    def __init__(self, a, ctx, pin, host, port, name="hop"):
         self.a, self.ctx, self.pin = a, ctx, pin
+        self.host, self.port, self.name = host, int(port), name   # name: for logs, no address
         self.ready = collections.deque()        # (reader, writer, watch task, retire handle)
         self.opens = collections.deque()        # monotonic times of recent opens
         self.filling = None
@@ -284,7 +291,7 @@ class Pool:
         if len(self.opens) > self.a.max_opens:
             self.stats["over-pace"] += 1
         self.fill()
-        r, w = await open_upstream(self.a, self.ctx, self.pin)
+        r, w = await open_upstream(self.a, self.ctx, self.pin, self.host, self.port)
         self.stats["opened-on-demand"] += 1
         return r, w
 
@@ -296,10 +303,10 @@ class Pool:
         while len(self.ready) < self.a.pool:
             await self.slot()                   # leave a slot for a request that finds none
             try:
-                r, w = await open_upstream(self.a, self.ctx, self.pin)
+                r, w = await open_upstream(self.a, self.ctx, self.pin, self.host, self.port)
             except UPSTREAM_ERRORS as e:
                 self.stats["failed"] += 1
-                log.warning("pool: upstream failed: %s", e.__class__.__name__ if not str(e) else e)
+                log.warning("%s pool: upstream failed: %s", self.name, e.__class__.__name__ if not str(e) else e)
                 await asyncio.sleep(10)
                 continue
             self.stats["opened-ahead"] += 1
@@ -328,7 +335,7 @@ class Pool:
     async def report(self):
         while True:
             await asyncio.sleep(600)
-            log.info("upstream connections in the last 10 min: %s", dict(self.stats) or "none")
+            log.info("%s: upstream connections in the last 10 min: %s", self.name, dict(self.stats) or "none")
             self.stats.clear()
 
 
@@ -340,7 +347,7 @@ async def handle(lr, lw, pool, lctx):
         r, w = await pool.take()
     except UPSTREAM_ERRORS as e:
         pool.stats["failed"] += 1
-        log.warning("upstream failed: %s", e.__class__.__name__ if not str(e) else e)
+        log.warning("%s: upstream failed: %s", pool.name, e.__class__.__name__ if not str(e) else e)
         lw.close()
         return
     # Xray's client's flow-control messages are merged (h2_window.py); with --instant-replies a
@@ -410,7 +417,8 @@ async def watch_netns():
 async def main():
     p = argparse.ArgumentParser()
     p.add_argument("--listen", default="127.0.0.1:15432")
-    p.add_argument("--upstream", required=True, help="HOST:PORT of the hop")
+    p.add_argument("--upstream", required=True, help="HOST:PORT of the hop; several comma-separated: "
+                   "the n-th (from 0) is served on the --listen port + n")
     p.add_argument("--pin-file", help="file with the hex SHA-256 of the server certificate (DER)")
     p.add_argument("--sni", default="", help="server name to send; empty = none, as psql by IP")
     p.add_argument("--local-cert", help="unwrap TLS from the local side (Xray) with this cert")
@@ -433,7 +441,9 @@ async def main():
     p.add_argument("--watch-netns", action="store_true",
                    help="exit when the network namespace is gone (when sharing vless-relay's)")
     a = p.parse_args()
-    a.host, a.port = a.upstream.rsplit(":", 1)
+    upstreams = [u.strip().rsplit(":", 1) for u in a.upstream.split(",") if u.strip()]
+    if not upstreams or any(len(u) != 2 or not u[1].isdigit() for u in upstreams):
+        p.error("--upstream: HOST:PORT[,HOST:PORT...]")
     pin = open(a.pin_file).read().strip().lower() if a.pin_file else None
     a.db_name = a.db_name or a.db_user
     a.password = open(a.db_password_file, "rb").read().strip() if a.db_password_file else None
@@ -448,16 +458,20 @@ async def main():
     ctx = client_context()
     lctx = local_context(a.local_cert, a.local_key) if a.local_cert else None
     lhost, lport = a.listen.rsplit(":", 1)
-    pool = Pool(a, ctx, pin)
-    server = await asyncio.start_server(lambda r, w: handle(r, w, pool, lctx), lhost, int(lport))
-    log.info("listening on %s, %s; pool %d, at most %d new connections per %g s",
-             a.listen, ssl.OPENSSL_VERSION, a.pool, a.max_opens, a.open_window)   # no addresses
-    pool.fill()
-    asyncio.create_task(pool.report())
+    servers = []
+    for n, (host, port) in enumerate(upstreams):
+        pool = Pool(a, ctx, pin, host, port, f"hop {n + 1}" if len(upstreams) > 1 else "hop")
+        servers.append(await asyncio.start_server(
+            lambda r, w, pool=pool: handle(r, w, pool, lctx), lhost, int(lport) + n))
+        pool.fill()
+        asyncio.create_task(pool.report())
+    ports = lport if len(upstreams) == 1 else f"{lport}-{int(lport) + len(upstreams) - 1}"
+    log.info("listening on %s:%s for %d hop(s), %s; pool %d per hop, at most %d new connections "
+             "per %g s per hop", lhost, ports, len(upstreams), ssl.OPENSSL_VERSION, a.pool,
+             a.max_opens, a.open_window)                                   # no addresses
     if a.watch_netns:
         asyncio.create_task(watch_netns())
-    async with server:
-        await server.serve_forever()
+    await asyncio.gather(*(s.serve_forever() for s in servers))
 
 
 if __name__ == "__main__":

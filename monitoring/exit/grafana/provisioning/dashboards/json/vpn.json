@@ -1543,7 +1543,7 @@
    "type": "timeseries",
    "title": "Tunnel per path: small requests",
    "id": 22,
-   "description": "The probe's own Xray client sends real tunnel traffic through each path on its own connections, so a path out of the balancer is still measured: exit-db through the hop (and exit-cdn-7, plain TLS through the hop, until 2026-12-18), exit-cdn .. exit-cdn-6 through Cloudflare (deprecated since 2026-12-17, probed only). Until then a 10 MB download per Cloudflare address ran every evening. Here: median of 3 requests per path, every minute (failures count as 10 s).",
+   "description": "The probe's own Xray client sends real tunnel traffic through each path on its own connections, so a path out of the balancer is still measured: exit-db through the hop (exit-db-2, ... through further hops, one per hop; and exit-cdn-7, plain TLS through the hop, until 2026-12-18), exit-cdn .. exit-cdn-6 through Cloudflare (deprecated since 2026-12-17, probed only). Until then a 10 MB download per Cloudflare address ran every evening. Here: median of 3 requests per path, every minute (failures count as 10 s).",
    "datasource": {
     "type": "prometheus",
     "uid": "vm"

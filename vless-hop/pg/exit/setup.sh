@@ -1,14 +1,17 @@
 #!/bin/bash
 # Prepare the exit side of the PostgreSQL disguise. Run as root in this directory:
-#   ./setup.sh HOP_IP [CERT_NAME]
+#   ./setup.sh HOP_IP[,HOP_IP...] [CERT_NAME]
 # Creates (once) a self-signed certificate like a stock Debian PostgreSQL install's (RSA 2048,
 # 10 years, CN and subjectAltName = CERT_NAME, default pg-01), its pin certs/server.sha256
 # for the relay, a copy of it for the real PostgreSQL (certs-db/), a random password for that
 # PostgreSQL and one for the tunnel role (tunnel-password, copy it to the relay as
-# vless-relay/pg/db.password); opens port 5432 to the hop only. Prints no secrets. Then:
+# vless-relay/pg/db.password); opens port 5432 to the hops only. Prints no secrets. Re-run it
+# with a new hop's address to add one (it keeps the certificate and passwords); to remove one:
+#   ufw delete allow proto tcp from OLD_HOP_IP to any port 5432
+# Then:
 # docker compose up -d   (on an existing database also initdb/tunnel-role.sh, see there)
 set -euo pipefail
-HOP_IP=${1:?usage: setup.sh HOP_IP [CERT_NAME]}
+HOPS=${1:?usage: setup.sh HOP_IP[,HOP_IP...] [CERT_NAME]}
 CN=${2:-pg-01}
 cd "$(dirname "$0")"
 umask 077
@@ -39,5 +42,8 @@ if [ ! -s tunnel-password ]; then
 fi
 chown 999:999 tunnel-password
 
-ufw allow proto tcp from "$HOP_IP" to any port 5432 comment pg-front >/dev/null
-echo "port 5432 open to the hop only"
+IFS=, read -ra HOP_LIST <<< "$HOPS"
+for h in "${HOP_LIST[@]}"; do
+    ufw allow proto tcp from "$h" to any port 5432 comment pg-front >/dev/null
+done
+echo "port 5432 open to ${#HOP_LIST[@]} hop(s) only"
