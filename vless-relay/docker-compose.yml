@@ -52,7 +52,7 @@ services:
     command: >-
       python3 -u /pg_tls.py --listen 0.0.0.0:15432 --upstream ${PG_UPSTREAM:-unset:5432}
       --pin-file /pg/exit.sha256 --local-cert /pg/local.pem --local-key /pg/local.key --watch-netns
-      --db-user ${PG_DB_USER:-app} --db-password-file /pg/db.password
+      --db-user ${PG_DB_USER:-app} --db-password-file /pg/db.password --instant-replies
     depends_on:
       - vless-relay
     mem_limit: 60m

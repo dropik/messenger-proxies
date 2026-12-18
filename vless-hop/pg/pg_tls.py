@@ -43,6 +43,14 @@ requests wait up to two minutes, as Xray asks for several connections at a time)
 connection left unused for 5-7 minutes is closed the way libpq closes one (Terminate,
 close_notify) and replaced: idle connections stay short of middlebox state timeouts (8 min
 measured for TSPU in 2022), and a dead path is noticed before a request is put on it.
+
+With --instant-replies the exit answers each request at once, as a fast database would: a
+client burst that starts a new HTTP/2 frame after 30 ms of quiet carries a PING in front, which
+the exit's Xray answers with a PING ACK one round trip later; while the real answer is still
+outstanding, each returning ACK sends one more PING (at most four). The ACKs are removed here,
+so Xray's client never sees them. A published detector compares the TCP round trip with the
+delay between requests and answers (the exit still has to reach the site); this puts answers at
+the TCP round trip.
 """
 import argparse
 import asyncio
@@ -58,7 +66,7 @@ import time
 import ssl
 import struct
 
-from h2_window import WindowMerger
+from h2_window import PingAckStripper, WindowMerger, ping_payload
 
 SSL_REQUEST = struct.pack("!II", 8, 80877103)
 CLIENT_RECORD = 8196            # plaintext per TLS record toward the server (libpq's size)
@@ -329,8 +337,19 @@ async def handle(lr, lw, pool, lctx):
         log.warning("upstream failed: %s", e.__class__.__name__ if not str(e) else e)
         lw.close()
         return
-    # Xray's client's flow-control messages are merged (h2_window.py)
-    await asyncio.gather(pipe(lr, w, CLIENT_RECORD, WindowMerger(preface=True)), pipe(r, lw))
+    # Xray's client's flow-control messages are merged (h2_window.py); with --instant-replies a
+    # client burst after quiet carries a PING, answered at once by the exit's Xray
+    token = ping_payload() if pool.a.instant_replies else None
+    up = WindowMerger(preface=True, ping=token)
+
+    def again():                    # our PING came back and the answer has not: one more
+        more = up.next_ping()
+        if more:
+            w.write(more)
+    down = PingAckStripper(token, again) if token else None
+    await asyncio.gather(pipe(lr, w, CLIENT_RECORD, up), pipe(r, lw, merger=down))
+    if token:
+        pool.stats["instant-replies"] += down.dropped
 
 
 async def watch_netns():
@@ -360,6 +379,8 @@ async def main():
     p.add_argument("--max-opens", type=int, default=3, help="new connections at most per --open-window")
     p.add_argument("--open-window", type=float, default=60.0, help="seconds")
     p.add_argument("--pool-idle", default="300-420", help="seconds an unused pooled connection is kept (range)")
+    p.add_argument("--instant-replies", action="store_true",
+                   help="a client burst after quiet gets an HTTP/2 PING the exit answers at once")
     p.add_argument("--watch-netns", action="store_true",
                    help="exit when the network namespace is gone (when sharing vless-relay's)")
     a = p.parse_args()

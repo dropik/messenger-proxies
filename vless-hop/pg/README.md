@@ -80,6 +80,15 @@ Passive traffic shape, compared on the wire with psql and PostgreSQL 18.7 (2026-
   a 10 MB download went from 676 small client records to 20, a 5 MB upload from about 400 small
   server records to 80. It only delays what was granted; the share held is small enough that
   neither direction got slower (Xray's server windows are 1 MB, its client's 4 MB).
+- Reduced: the answer delay, and the TLS handshakes inside. Run against our test traffic, two
+  published detectors (cross-layer RTT, NDSS 2025; encapsulated TLS handshakes, USENIX
+  Security 2024) found answers ~200 ms (median) later than the TCP round trip, where a real
+  PostgreSQL over the same delay answers within 1 ms, and 9-10 TLS-handshake patterns per 20
+  sites (PostgreSQL: none). With `--instant-replies` (pg-tls, see its docstring; set in
+  `../../vless-relay/docker-compose.yml`) the exit's Xray answers every request at once with
+  an HTTP/2 PING ACK: median delay 4-15 ms, the share of samples over 50 ms down from 50-76 %
+  to 33-48 %, no handshake patterns, no change in page times, downloads or uploads. Answers
+  that take several round trips still show.
 - Still different: the TCP handshake on 5432 takes the relay-hop-exit round trip (~170 ms)
   while the hop's own replies (ping, port 22) take relay-hop (~80 ms); the remaining merged
   flow-control records during transfers (a few dozen per 10 MB). Minor: pg-tls computes SCRAM

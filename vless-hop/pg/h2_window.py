@@ -17,11 +17,20 @@ slowed uploads over the hop by about 20 %, an eighth by about 12 %; Xray's clien
 windows leave downloads unaffected at an eighth. Window sizes come from the receiver's own SETTINGS
 (INITIAL_WINDOW_SIZE) and its largest single increments. Frames are parsed by their 9-byte
 headers only; other frames pass through as they arrive, payloads included, without waiting.
+
+pg-tls also uses it for instant replies (WindowMerger(ping=...), PingAckStripper): a PING in
+front of a client frame that follows quiet, more while the server's answer is outstanding, and
+the server's PING ACKs to them removed (see pg_tls.py).
 """
+import os
 import struct
+import time
 
 PREFACE = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
-SETTINGS, WINDOW_UPDATE = 4, 8
+SETTINGS, PING, WINDOW_UPDATE = 4, 6, 8
+PING_QUIET = 0.03           # a client burst after this much quiet gets a PING in front
+PING_GAP = 0.1              # and at most one PING per this long
+PING_CHAIN = 4              # PINGs more while the server's answer is still outstanding
 DEFAULT_WINDOW = 65535
 MAX_THRESHOLD = 512 << 10
 
@@ -33,7 +42,12 @@ def threshold(window):
 
 
 class WindowMerger:
-    def __init__(self, preface=False):
+    def __init__(self, preface=False, ping=None):
+        self.ping = ping                              # 8-byte PING payload to send, or None
+        self.started = False                          # a frame has passed after the preface
+        self.last_feed = self.last_ping = 0.0
+        self.pings = 0
+        self.chain = 0
         self.skip = len(PREFACE) if preface else 0    # the client's connection preface
         self.head = b""                               # partial frame header
         self.need = 0                                 # payload bytes of a passing frame
@@ -47,8 +61,11 @@ class WindowMerger:
         """Bytes the receiver sent -> bytes to send on now (may be empty)."""
         if self.need >= len(data) and not self.skip:      # inside a passing frame: as it is
             self.need -= len(data)
+            if self.ping:
+                self.last_feed = time.monotonic()
             return data
         out = bytearray()
+        now = time.monotonic() if self.ping else 0.0
         i, n = 0, len(data)
         while i < n:
             if self.skip:
@@ -76,6 +93,7 @@ class WindowMerger:
                 if len(self.head) < 9:
                     continue
                 h, self.head = self.head, b""
+                self.started = True
                 length, kind = int.from_bytes(h[:3], "big"), h[3]
                 if kind in (SETTINGS, WINDOW_UPDATE) and length <= 1 << 16:
                     self.frame = [h, bytearray()]
@@ -84,9 +102,28 @@ class WindowMerger:
                         self._complete(h, b"", out)
                 else:
                     out += self._owed()                   # owed updates before the next frame
+                    if (self.ping and now - self.last_feed >= PING_QUIET
+                            and now - self.last_ping >= PING_GAP):
+                        out += (8).to_bytes(3, "big") + bytes([PING, 0]) + bytes(4) + self.ping
+                        self.last_ping = now
+                        self.pings += 1
+                        self.chain = 0
+                    if self.ping:
+                        self.last_feed = now
                     out += h
                     self.need = length
         return bytes(out)
+
+    def next_ping(self):
+        """Another PING (with any owed updates) while waiting for the server, if the stream
+        is at a frame boundary and the chain is not used up; else b""."""
+        if not (self.ping and self.started and not self.need and not self.head
+                and self.frame is None and self.chain < PING_CHAIN):
+            return b""
+        self.chain += 1
+        self.pings += 1
+        self.last_ping = time.monotonic()
+        return self._owed() + (8).to_bytes(3, "big") + bytes([PING, 0]) + bytes(4) + self.ping
 
     def _complete(self, h, payload, out):
         kind, flags = h[3], h[4]
@@ -126,3 +163,64 @@ class WindowMerger:
                 inc -= k
         self.pending.clear()
         return bytes(frames)
+
+
+class PingAckStripper:
+    """Drops the PING ACKs answering a WindowMerger's own PINGs (payload `ping`) from what the
+    server sends, so Xray's client never sees them. Everything else passes as it arrives."""
+
+    def __init__(self, ping, on_ack=None):
+        self.ping = ping
+        self.on_ack = on_ack        # called for each of our ACKs, after the server sent nothing else
+        self.other = False          # the server sent another frame since our last ACK
+        self.head = b""
+        self.need = 0
+        self.hold = None            # [header, payload] of a PING frame being read
+        self.dropped = 0
+
+    def feed(self, data):
+        if self.need >= len(data):
+            self.need -= len(data)
+            return data
+        out = bytearray()
+        i, n = 0, len(data)
+        while i < n:
+            if self.need:
+                k = min(self.need, n - i)
+                out += data[i:i + k]
+                i += k
+                self.need -= k
+            elif self.hold is not None:
+                h, buf = self.hold
+                k = min(8 - len(buf), n - i)
+                buf += data[i:i + k]
+                i += k
+                if len(buf) == 8:
+                    self.hold = None
+                    if h[4] & 1 and bytes(buf) == self.ping:
+                        self.dropped += 1
+                        if self.on_ack and not self.other:
+                            self.on_ack()
+                        self.other = False
+                    else:
+                        self.other = True
+                        out += h + buf
+            else:
+                k = min(9 - len(self.head), n - i)
+                self.head += data[i:i + k]
+                i += k
+                if len(self.head) < 9:
+                    continue
+                h, self.head = self.head, b""
+                length = int.from_bytes(h[:3], "big")
+                if h[3] == PING and length == 8:
+                    self.hold = [h, bytearray()]
+                else:
+                    self.other = True
+                    out += h
+                    self.need = length
+        return bytes(out)
+
+
+def ping_payload():
+    return os.urandom(8)
