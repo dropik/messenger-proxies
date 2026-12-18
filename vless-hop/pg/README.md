@@ -89,8 +89,10 @@ Passive traffic shape, compared on the wire with psql and PostgreSQL 18.7 (2026-
   an HTTP/2 PING ACK: median delay 4-15 ms, the share of samples over 50 ms down from 50-76 %
   to 33-48 %, no handshake patterns, no change in page times, downloads or uploads. Answers
   that take several round trips still show.
-- Still different: the TCP handshake on 5432 takes the relay-hop-exit round trip (~170 ms)
-  while the hop's own replies (ping, port 22) take relay-hop (~80 ms); the remaining merged
+- Still different: the TCP handshake on 5432 takes the relay-hop-exit round trip (~170 ms).
+  Nothing else on the hop's address answers since 2026-12-18 (no ping, SSH only from the exit,
+  and relay packets get a fresh TTL so none expires at the hop: `../forward.sh`), but the
+  provider's router in front of it answers a traceroute in ~80 ms. Also the remaining merged
   flow-control records during transfers (a few dozen per 10 MB). Minor: pg-tls computes SCRAM
   in ~3 ms where libpq takes ~8-10 ms. With the pool, a request's first byte comes after one
   round trip to the exit (0.39 s through a test client, 1.44 s when each connection logged in

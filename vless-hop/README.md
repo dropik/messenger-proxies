@@ -34,6 +34,13 @@ the relay's address, and the exit accepts the hop's address next to the CDN rang
    printf 'RELAY_IP=RELAY_IP\nEXIT_IP=EXIT_IP\nFORWARDS="443:8443"\n' | sudo tee /etc/hop-forward.env
    sudo systemctl daemon-reload && sudo systemctl enable --now hop-forward
    ```
+   This also locks the hop down: no ping, and SSH only from the exit (`ADMIN_FROM`, see
+   `forward.sh`), so from then on log in through it:
+   `ssh -i ~/.ssh/kz-hop -J debian@EXIT_IP debian@HOP_IP`. Nothing else on the hop's address
+   answers in the relay-hop round trip, which a prober could compare with the forwarded
+   ports' TCP handshake (it takes the relay-exit round trip). Keep the provider's web console
+   in mind for when the exit is down. The provider's router in front of the hop still answers
+   a traceroute in the shorter time; that we can't hide.
 3. On the exit, allow the hop (`../vless-exit/firewall/cdn-only-firewall.sh` reads extra sources
    from `/etc/cdn-only-firewall/extra-v4`, which the CDN range updates leave alone):
    ```bash
