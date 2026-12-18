@@ -61,6 +61,8 @@ if [ "${1:-}" = "--finish" ]; then
     [ -f "$src/forward.sh" ] || src=/root/hop
     [ -f "$src/forward.sh" ] && [ -f "$src/hop-forward.service" ] \
         || { echo "forward.sh and hop-forward.service not found next to this script or in /root/hop" >&2; exit 1; }
+    # forward.sh needs nft; some providers' images lack it (seen 2026-12-18)
+    command -v nft >/dev/null || DEBIAN_FRONTEND=noninteractive apt-get -y -q install nftables >/dev/null
     lock
     install -m 755 "$src/forward.sh" /usr/local/sbin/hop-forward
     install -m 644 "$src/hop-forward.service" /etc/systemd/system/hop-forward.service
@@ -94,7 +96,7 @@ fi
 echo "== packages (this takes a few minutes)"
 apt-get update -q
 apt-get -y -q -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold full-upgrade
-apt-get -y -q install sudo curl ca-certificates gnupg python3 jq mtr-tiny dnsutils ufw \
+apt-get -y -q install sudo curl ca-certificates gnupg python3 jq mtr-tiny dnsutils ufw nftables \
     unattended-upgrades apt-listchanges chrony
 
 echo "== admin user $ADMIN"

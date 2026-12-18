@@ -81,7 +81,9 @@ The steps it runs, by hand:
 The relay's network decides what is reachable: international hosting networks (OVH, Hetzner,
 M247, ...) were unreachable from it on 2026-11-28, local providers with their own network were
 fine. Before buying, test the provider's own network from the relay (sustained downloads from
-its speed-test server); after, run a real tunnel through the hop before users get it.
+its speed-test server); after, run a real tunnel through the hop before users get it. Some
+providers filter in front of the server (a firewall in their panel that lets only SSH in by
+default): open TCP 5432 there, from the relay's address only if the panel allows it.
 
 For a second or third hop what counts is not the number of addresses but how differently they
 can be blocked: a different provider (a block of one provider's network takes all its

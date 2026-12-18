@@ -68,6 +68,15 @@ foreach ($ip in $HopIp, $RelayIp, $ExitIp) {
 $hopArgs = $batch + @("-i", $HopKey, "-o", "StrictHostKeyChecking=accept-new")
 $firstKey = if ($InitialKey) { $InitialKey } else { $HopKey }
 
+# The hop's scripts, unpacked to /root/hop before each step that uses them (so a re-run after
+# a fix uses the fixed versions)
+$unpack = "set -e; mkdir -p /root/hop; cd /root/hop`n"
+foreach ($f in "bootstrap.sh", "forward.sh", "hop-forward.service") {
+    $b64 = [Convert]::ToBase64String([IO.File]::ReadAllBytes((Join-Path $here $f)))
+    $unpack += "echo '$b64' | base64 -d | tr -d '\r' > $f`n"
+}
+$run = "tr -d '\r' > /tmp/hop-setup.sh && SUDO bash /tmp/hop-setup.sh; s=`$?; rm -f /tmp/hop-setup.sh; exit `$s"
+
 $viaExit = $hopArgs + @("-J", $exit, "debian@$HopIp")
 $direct = $hopArgs + @("debian@$HopIp")
 if (Ok ($viaExit + @("systemctl is-active --quiet hop-forward"))) {
@@ -75,11 +84,7 @@ if (Ok ($viaExit + @("systemctl is-active --quiet hop-forward"))) {
 } else {
     # Done when bootstrap left its mark (a provider's own "debian" user with the key is not enough)
     if (-not (Ok ($direct + @("sudo -n test -f /etc/hop-bootstrap.done")))) {
-        $script = "set -e; mkdir -p /root/hop; cd /root/hop`n"
-        foreach ($f in "bootstrap.sh", "forward.sh", "hop-forward.service") {
-            $b64 = [Convert]::ToBase64String([IO.File]::ReadAllBytes((Join-Path $here $f)))
-            $script += "echo '$b64' | base64 -d | tr -d '\r' > $f`n"
-        }
+        $script = $unpack
         $pub = (Get-Content "$HopKey.pub" -Raw).Trim()
         $script += "printf '%s\n' '$pub' > hop.pub`n"
         $script += "HOP_HOSTNAME='$Name' bash /root/hop/bootstrap.sh /root/hop/hop.pub < /dev/null`n"
@@ -90,7 +95,6 @@ if (Ok ($viaExit + @("systemctl is-active --quiet hop-forward"))) {
             $test = if ($u -eq "root") { "true" } else { "sudo -n true" }
             if (Ok ($keyArgs + @("$u@$HopIp", $test))) { $login = $u; break }
         }
-        $run = "tr -d '\r' > /tmp/hop-setup.sh && SUDO bash /tmp/hop-setup.sh; s=`$?; rm -f /tmp/hop-setup.sh; exit `$s"
         if ($login) {
             Step "1. bootstrap, logged in with the key as $login"
             $sudo = if ($login -eq "root") { "" } else { "sudo -n" }
@@ -109,7 +113,7 @@ if (Ok ($viaExit + @("systemctl is-active --quiet hop-forward"))) {
     & ssh @batch $exit "timeout 8 bash -c '</dev/tcp/$HopIp/22' && echo '   the exit reaches it'"
     if ($LASTEXITCODE -ne 0) { throw "the exit can't reach the hop's SSH port: not locking it (fix the route or provider firewall first)" }
     Step "2. finishing: keys only, forwarding, SSH from the exit only"
-    & ssh @direct "sudo bash /root/hop/bootstrap.sh --finish $RelayIp $ExitIp"
+    ($unpack + "bash /root/hop/bootstrap.sh --finish $RelayIp $ExitIp < /dev/null`n") | & ssh @direct ($run -replace 'SUDO', 'sudo -n')
     if ($LASTEXITCODE -ne 0) { throw "--finish failed (exit $LASTEXITCODE)" }
 
     Step "3. checking the hop through the exit"
@@ -120,7 +124,7 @@ if (Ok ($viaExit + @("systemctl is-active --quiet hop-forward"))) {
 }
 
 Step "4. the exit: letting the hop in on 5432"
-& ssh @batch $exit "cd $ExitRepo && git pull -q --ff-only && cd vless-hop/pg/exit && sudo ./setup.sh $HopIp"
+& ssh @batch $exit "cd $ExitRepo && git pull -q --ff-only && cd vless-hop/pg/exit && sudo bash ./setup.sh $HopIp"
 if ($LASTEXITCODE -ne 0) { throw "exit step failed (exit $LASTEXITCODE)" }
 
 Step "5. the relay: checking and connecting the hop"

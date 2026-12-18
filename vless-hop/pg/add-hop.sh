@@ -58,7 +58,7 @@ check_hop() {
     echo "== login through the hop to the exit's PostgreSQL"
     python3 "$PG/pg_tls.py" --check --upstream "$HOP:5432" --pin-file "$V/pg/exit.sha256" \
         --db-user "$DB_USER" --db-password-file "$V/pg/db.password" 2>&1 | grep -v "^.*no pin" \
-        || { echo "the hop does not get through to the exit: is it forwarding (hop-forward) and does the exit let it in (setup.sh)?" >&2; return 1; }
+        || { echo "the hop does not get through to the exit. Is 5432 open in the provider's own firewall (its panel; on 2026-12-18 one let only SSH in)? Is it forwarding (hop-forward), and does the exit let it in (setup.sh)?" >&2; return 1; }
 }
 
 verify_path() {   # $1: tag
