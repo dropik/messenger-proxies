@@ -20,14 +20,16 @@ name); it was retired once exit-db had proven itself, so the hop shows only the 
 ## Adding a hop: one command
 
 With the first hop and pg/ already running (`pg/README.md`, Setup), a further hop is one
-command from your machine (PowerShell, in this directory), once the provider has given you
-the new VPS's root password:
+command from your machine (PowerShell, in this directory) once the VPS exists:
 
 ```powershell
+./add-hop.ps1 -ShowKey     # only if the provider wants an SSH key when you order: paste the line it prints
 ./add-hop.ps1 -HopIp NEW_HOP_IP -RelayIp RELAY_IP -ExitIp EXIT_IP -RelayKey ~/.ssh/RELAY_KEY -Name hop-2
 ```
 
-It asks for the root password once, then: bootstrap (admin user with your hop key, updates,
+It first tries a key login, as root or as the provider's default user with sudo (debian,
+ubuntu, admin; `-InitialKey` if you gave the provider a different key), and only if none works
+asks for the root password, once. Then: bootstrap (admin user with your hop key, updates,
 firewall), `bootstrap.sh --finish` (keys only, forwarding, SSH from the exit only; it first
 checks the exit reaches the hop's SSH port), a check through the exit, the exit's ufw rule
 (`pg/exit/setup.sh`), and on the relay `pg/add-hop.sh`: a login through the hop to the exit's

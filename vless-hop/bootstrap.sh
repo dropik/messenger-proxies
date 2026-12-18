@@ -8,6 +8,8 @@
 #     - TCP tuning as on the relay (BBR, fq, no slow start after idle)
 #     - firewall: only SSH in; automatic security updates (no automatic reboot)
 #   Password login stays ON after step 1, so a wrong key can't lock you out.
+#   If the provider installed your key at creation (root or its default user), run it with
+#   sudo from that login; a default user other than "debian" stops working at --lock/--finish.
 #
 # Step 2 (after "ssh -i KEY debian@IP sudo true" works from your machine):
 #   sudo bash /root/bootstrap.sh --lock
@@ -136,6 +138,7 @@ EOF
 systemctl enable --now unattended-upgrades >/dev/null 2>&1 || true
 
 cp -f "$0" /root/bootstrap.sh 2>/dev/null || true
+touch /etc/hop-bootstrap.done            # add-hop.ps1 checks for it: step 1 is done
 chmod 700 /root/bootstrap.sh 2>/dev/null || true
 
 echo
