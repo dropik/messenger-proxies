@@ -7,7 +7,7 @@ hop is still a key-less kernel forwarder; the exit answers as PostgreSQL. Like a
 should be, port 5432 is open to the relay only (the hop's forward and the exit's firewall).
 
 ```
-relay: Xray exit-db ──TLS (local)──▶ pg-tls ──PostgreSQL+TLS──▶ hop :5432 ──DNAT──▶ exit :5432 pg-front
+relay: Xray exit-db-1 ──TLS (local)──▶ pg-tls ──PostgreSQL+TLS──▶ hop :5432 ──DNAT──▶ exit :5432 pg-front
                                                                      every login ─▶ PostgreSQL 18
                                                  after the tunnel role's login ─▶ Xray :8443 (HTTP/2)
 ```
@@ -123,18 +123,19 @@ Passive traffic shape, compared on the wire with psql and PostgreSQL 18.7 (2026-
 3. Relay: `vless-hop/pg/relay-setup.sh /root/messenger-proxies/vless-relay`; copy the exit's
    `certs/server.sha256` to `vless-relay/pg/exit.sha256` and its `tunnel-password` to
    `vless-relay/pg/db.password` (mode 600); in `vless-relay/.env` set
-   `COMPOSE_PROFILES=pg` and `PG_UPSTREAM=HOP_IP:5432`; add the `exit-db` outbound (see
+   `COMPOSE_PROFILES=pg` and `PG_UPSTREAM=HOP_IP:5432`; add the `exit-db-1` outbound (see
    `../../vless-relay/config.json.example`: address 127.0.0.1, port 15432,
    `pinnedPeerCertSha256` = `pg/local.sha256`, no server name) and `exit-db` to the balancer's
    selector; `docker compose up -d`.
-4. Monitoring on the relay: re-run `../../monitoring/relay/xray-monitoring.py` (twin `mon-db`)
+4. Monitoring on the relay: re-run `../../monitoring/relay/xray-monitoring.py` (twin `mon-db-1`)
    and `make-probe-client.py` (probe copy; reads `PG_UPSTREAM` for steering), add a collector
-   peer `--peers database=vless-relay=dst:HOP_IP`, restart `mon-probe` and `monitoring-steer`.
+   peer `--peers hop-1=vless-relay=dst:HOP_IP`, restart `mon-probe` and `monitoring-steer`.
 
 ### Several hops
 
 Each hop is a path of its own: pg-tls serves the n-th address of `PG_UPSTREAM` (from 0) on
-port 15432 + n, the relay has one outbound per hop (`exit-db`, `exit-db-2`, ...), the users'
+port 15432 + n, the relay has one outbound per hop (`exit-db-1`, `exit-db-2`, ...; the first was plain `exit-db` until
+2026-12-18: `add-hop.sh --rebuild` renames an old config), the users'
 balancer spreads new connections over every hop that passes its health check, and steering
 takes a hop that stalls out until its probe check is fine again. All hops forward to the same
 pg-front, so the certificate, pin and passwords stay as they are. Each hop keeps its own pool
@@ -158,7 +159,7 @@ hop (set it up as in `../README.md` first; on the exit nothing else changes):
    mv config.json.new config.json && docker compose up -d     # recreates pg-tls (and Xray)
    python3 ../monitoring/relay/make-probe-client.py config.json subscription/subs.json
    ```
-   then add a collector peer per hop (`--peers database-2=vless-relay=dst:NEW_HOP_IP` in
+   then add a collector peer per hop (`--peers hop-2=vless-relay=dst:NEW_HOP_IP` in
    `/etc/monitoring/collect.env`) and restart `mon-probe` and `monitoring-steer`.
 3. Check: `exit-db-2` alive in Xray's observatory and the probe's `cloudflare_tunnel_page_ok`,
    and a sustained download through it before users rely on it. Alerts: `HopDown` (warning)

@@ -101,8 +101,8 @@ client ──REALITY/xhttp (SNI = WHITELISTED_SNI)──▶ relay :443
     three paths: 1 and 3 (TransTelecom, small branch), 5 and 6 (TransTelecom, main branch),
     2 and 4 (RETN, the passing link). The provider can move ranges between routes (it did on
     2026-12-15), so the paths need a recheck now and then.
-  - **A hop in Kazakhstan since 2026-12-17** (`exit-cdn-7` until 2026-12-18, now `exit-db`;
-    see `../vless-hop/`). At about
+  - **A hop in Kazakhstan since 2026-12-17** (`exit-cdn-7` until 2026-12-18, then `exit-db`,
+    now `exit-db-1`, with a second hop as `exit-db-2`; see `../vless-hop/`). At about
     13:12 MSK the relay's provider sent all its Cloudflare traffic (and most other foreign
     traffic) through Rostelecom; TransTelecom vanished from every trace, and every Cloudflare
     address, IPv6 included, froze on the first tunnel request. `exit-cdn-7` dials a forwarding
@@ -132,11 +132,12 @@ client ──REALITY/xhttp (SNI = WHITELISTED_SNI)──▶ relay :443
     our hostname only in `xhttpSettings.host`, inside TLS. The exit has one certificate and
     accepts any name; the pin, not the name, authenticates it.
   - **Cloudflare is deprecated, the hop carries the users** (since 2026-12-17 evening). The
-    balancer `rest` selects only the paths through the hop: `exit-db` (the leg disguised as
-    PostgreSQL, `../vless-hop/pg/`); `exit-cdn-7`, plain TLS on the hop's port 443, was
+    balancer `rest` selects only the paths through the hops: `exit-db-1`, `exit-db-2`, ... one
+    per hop (the leg disguised as PostgreSQL, `../vless-hop/pg/`; the first was plain `exit-db`
+    until 2026-12-18); `exit-cdn-7`, plain TLS on the hop's port 443, was
     retired on 2026-12-18 and the port closed, so a prober finds only the "database". If
-    exit-db fails, the balancer falls back to Cloudflare (`fallback-cdn`). exit-db (and its
-    monitoring twin mon-db) shares connections far more than the Cloudflare outbounds do:
+    every hop fails, the balancer falls back to Cloudflare (`fallback-cdn`). Each exit-db-N (and
+    its monitoring twin mon-db-N) shares connections far more than the Cloudflare outbounds do:
     `maxConcurrency` 16-32, each connection kept 30-60 minutes (`hMaxReusableSecs`, about the
     hour a database pool such as pgbouncer keeps a server connection). With 2-4 (xhttp's
     stream-up uses two requests per proxied connection) Xray kept asking for new connections:

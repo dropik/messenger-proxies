@@ -5,14 +5,14 @@ usage: relay-hops.py [CONFIG]   (default config.json; the hops come from PG_UPST
                                  .env next to it: HOP_IP:5432[,HOP_IP:5432...])
 
 pg-tls serves the n-th hop of PG_UPSTREAM (from 0) on its --listen port + n. This keeps the
-exit-db outbound as the template and writes exit-db (dialling pg-tls's first port, 15432),
-exit-db-2 (15433), ... one per hop, in place of any exit-db* there; extra ones from an earlier,
-longer list are removed. The users' balancer ("rest") selects them all by the prefix exit-db
+exit-db* outbound with the lowest port as the template and writes exit-db-1 (dialling pg-tls's
+first port, 15432), exit-db-2 (15433), ... one per hop, in place of any exit-db* there (the
+first was plain exit-db until 2026-12-18); extra ones from an earlier, longer list are removed. The users' balancer ("rest") selects them all by the prefix exit-db
 and spreads new connections over every hop that answers its health check in time (leastLoad
 "expected" = the number of hops): each hop carries a share, as an application's primary and
 replica do. steer.py takes a hop that stalls out of the balancer and puts it back.
 
-Then, as after any change to the exit-* outbounds: xray-monitoring.py (twins mon-db, mon-db-2,
+Then, as after any change to the exit-* outbounds: xray-monitoring.py (twins mon-db-1, mon-db-2,
 ...), make-probe-client.py (a probe copy per hop; reads PG_UPSTREAM for steering) and a
 collector peer per hop (see vless-hop/pg/README.md). Prints tags and ports only, no addresses.
 """
@@ -32,7 +32,8 @@ if not hops:
 
 DB = re.compile(r"^exit-db(-\d+)?$")
 obs = c["outbounds"]
-template = next((o for o in obs if o["tag"] == "exit-db"), None)
+dbs = [o for o in obs if DB.match(o["tag"])]
+template = min(dbs, key=lambda o: o["settings"]["vnext"][0]["port"]) if dbs else None
 if template is None:
     sys.exit("no exit-db outbound to copy (see vless-relay/config.json.example)")
 base = template["settings"]["vnext"][0]["port"]
@@ -40,7 +41,7 @@ at = obs.index(template)
 new = []
 for n in range(len(hops)):
     o = copy.deepcopy(template)
-    o["tag"] = "exit-db" if n == 0 else f"exit-db-{n + 1}"
+    o["tag"] = f"exit-db-{n + 1}"
     o["settings"]["vnext"][0]["port"] = base + n
     new.append(o)
 rest = [o for o in obs if not DB.match(o["tag"])]

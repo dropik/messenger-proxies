@@ -12,8 +12,8 @@ relay (RU) ──"PostgreSQL" (pg/)──▶ hop :5432 ──TCP (kernel DNAT)�
 The hop never decrypts anything: the relay's TLS session ends at the exit. It accepts only
 the relay's address, and the exit accepts only the hop's.
 
-`pg/` disguises this leg as the relay's connection to a PostgreSQL database (outbound
-`exit-db`). From 2026-12-17 to 2026-12-18 a plain TLS path ran next to it, hop :443 → exit
+`pg/` disguises this leg as the relay's connection to a PostgreSQL database (outbounds
+`exit-db-1`, `exit-db-2`, ... one per hop; the first was `exit-db` until 2026-12-18). From 2026-12-17 to 2026-12-18 a plain TLS path ran next to it, hop :443 → exit
 :8443 (outbound `exit-cdn-7`: a copy of `exit-cdn` pinning the exit's certificate, no server
 name); it was retired once exit-db had proven itself, so the hop shows only the "database".
 
@@ -69,7 +69,7 @@ The steps it runs, by hand:
    in mind for when the exit is down. The provider's router in front of the hop still answers
    a traceroute in the shorter time; that we can't hide.
 3. The exit, the relay and monitoring: `pg/README.md`, Setup. Steering, the probe and
-   monitoring treat `exit-db` as a hop (`make-probe-client.py` marks pinned outbounds as hops;
+   monitoring treat each `exit-db-N` as a hop (`make-probe-client.py` marks pinned outbounds as hops;
    steering judges hops on their own limits, `--hop-rtt-floor` and `--hop-page-extra`, instead
    of against the CDN addresses).
 

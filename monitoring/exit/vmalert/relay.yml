@@ -67,7 +67,7 @@ groups:
         labels: { severity: critical }
         annotations: { summary: "Relay: the path through the hop (exit-db) failing health checks" }
 
-      # With several hops (exit-db, exit-db-2, ...) one failing still leaves the users a path, so
+      # With several hops (exit-db-1, exit-db-2, ...) one failing still leaves the users a path, so
       # it is only a warning; with one hop AllExitPathsDown above says it already.
       - alert: HopDown
         expr: |

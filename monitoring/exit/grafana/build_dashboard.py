@@ -201,10 +201,9 @@ timeseries("Which data centre answered (of 3 tries per IP)", [
     desc="Shifts here mean the provider changed routes to Cloudflare.")
 nextrow(8)
 TUNNEL_DESC = ("The probe's own Xray client sends real tunnel traffic through each path on its own "
-               "connections, so a path out of the balancer is still measured: exit-db through the hop (exit-db-2, ... "
-               "through further hops, one per hop; and "
-               "exit-cdn-7, plain TLS through the hop, until 2026-12-18), exit-cdn .. exit-cdn-6 through "
-               "Cloudflare (deprecated since 2026-12-17, probed only). "
+               "connections, so a path out of the balancer is still measured: exit-db-1, exit-db-2, ... through "
+               "the hops, one per hop (until 2026-12-18 the first was exit-db; and exit-cdn-7, plain TLS through "
+               "the hop), exit-cdn .. exit-cdn-6 through Cloudflare (deprecated since 2026-12-17, probed only). "
                "Until then a 10 MB download per Cloudflare address ran every evening.")
 timeseries("Tunnel per path: small requests", [
     target('cloudflare_tunnel_page_seconds{host="relay"}', "{{addr}}")],

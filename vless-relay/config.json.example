@@ -81,7 +81,7 @@
       }
     },
     {
-      "tag": "exit-db",
+      "tag": "exit-db-1",
       "protocol": "vless",
       "settings": {
         "vnext": [

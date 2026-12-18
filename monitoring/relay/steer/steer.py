@@ -30,7 +30,7 @@ about addresses (exit down, probe broken), and the probe signal is ignored, unle
 that is fine is a hop (below): then the CDN is what failed.
 
 Hops (outbounds marked "hop" in probe-addresses.json: they reach the exit through a forwarding
-server instead of the CDN, since 2026-12-17; exit-db, exit-db-2, ... one per hop) have a longer
+server instead of the CDN, since 2026-12-17; exit-db-1, exit-db-2, ... one per hop) have a longer
 path, so they are never compared with the CDN addresses or with each other (hops in different
 countries have different round trips): a hop is bad on RTT only above --hop-rtt-floor, and its
 probe limits are --page-bad/--page-good plus --hop-page-extra. CDN addresses are compared only

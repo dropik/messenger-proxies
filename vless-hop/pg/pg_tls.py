@@ -59,7 +59,7 @@ proposes). It stops 60 s after the last real traffic, so an idle connection stay
 in use it costs about 1.3 KB/s (both directions together).
 
 Several hops: --upstream takes a comma-separated list. The n-th hop (counting from 0) is served
-on the --listen port + n, so the relay has one Xray outbound per hop (exit-db on 15432, exit-db-2
+on the --listen port + n, so the relay has one Xray outbound per hop (exit-db-1 on 15432, exit-db-2
 on 15433, ...: relay-hops.py writes them) and its balancer and steering treat each hop as a path
 of its own. Every hop forwards to the same pg-front, so the pin and the login are the same; each
 hop has its own pool and its own pacing, as an application keeps one pool per database server.
@@ -246,7 +246,7 @@ UPSTREAM_ERRORS = (OSError, asyncio.TimeoutError, asyncio.IncompleteReadError, s
 class Pool:
     """Logged-in connections to one hop, opened ahead and paced (see the module docstring)."""
 
-    def __init__(self, a, ctx, pin, host, port, name="hop"):
+    def __init__(self, a, ctx, pin, host, port, name="hop-1"):
         self.a, self.ctx, self.pin = a, ctx, pin
         self.host, self.port, self.name = host, int(port), name   # name: for logs, no address
         self.ready = collections.deque()        # (reader, writer, watch task, retire handle)
@@ -407,7 +407,7 @@ async def check(a, ctx, pin, upstreams):
     goes through the tunnel. Exit status 0 only if every hop worked."""
     ok = True
     for n, (host, port) in enumerate(upstreams):
-        name = f"hop {n + 1}" if len(upstreams) > 1 else "hop"
+        name = f"hop-{n + 1}"
         t = time.monotonic()
         try:
             r, w = await open_upstream(a, ctx, pin, host, int(port))
@@ -485,7 +485,7 @@ async def main():
     lhost, lport = a.listen.rsplit(":", 1)
     servers = []
     for n, (host, port) in enumerate(upstreams):
-        pool = Pool(a, ctx, pin, host, port, f"hop {n + 1}" if len(upstreams) > 1 else "hop")
+        pool = Pool(a, ctx, pin, host, port, f"hop-{n + 1}")   # as the collector peers
         servers.append(await asyncio.start_server(
             lambda r, w, pool=pool: handle(r, w, pool, lctx), lhost, int(lport) + n))
         pool.fill()

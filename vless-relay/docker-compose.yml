@@ -33,7 +33,7 @@ services:
       - decoy
 
   # The path to the exit through the hop, disguised as a PostgreSQL client (vless-hop/pg/).
-  # Xray's exit-db outbound dials 127.0.0.1:15432 with TLS; pg-tls opens a PostgreSQL TLS
+  # Xray's exit-db-1 outbound dials 127.0.0.1:15432 with TLS; pg-tls opens a PostgreSQL TLS
   # connection to the hop, which forwards it to pg-front on the exit. With several hops
   # (PG_UPSTREAM=HOP1:5432,HOP2:5432) the n-th is on 15432 + n, dialled by exit-db-(n+1)
   # (vless-hop/pg/relay-hops.py writes those outbounds); up to four, as published above. It shares vless-relay's

@@ -8,7 +8,7 @@ do. Prints no secrets.
 
 Also one proxy per path the relay uses (127.0.0.1:18090 and up): a copy of the relay's own
 exit-cdn* outbound, dialling that Cloudflare address directly, so the probe can push real
-tunnel traffic through each address on its own connections; and a copy of exit-db (and of
+tunnel traffic through each address on its own connections; and a copy of exit-db-1 (and of
 exit-db-2, ... one per hop), which dials pg-tls on 127.0.0.1 like the relay does (compose
 publishes pg-tls's ports there). The
 list goes to /etc/monitoring/probe-addresses.json (outbound tag -> port, the address the
@@ -96,12 +96,12 @@ for o in c["outbounds"]:
     # the Cloudflare edge checks.
     if (o.get("streamSettings", {}).get("tlsSettings", {}).get("pinnedPeerCertSha256")):
         addresses[o["tag"]]["hop"] = True
-    # exit-db's TCP connection to the hop is pg-tls's (same network namespace), not Xray's.
-    # With several hops, pg-tls serves the n-th of PG_UPSTREAM on its first port + n (exit-db
-    # on 15432, exit-db-2 on 15433, ...: vless-hop/pg/relay-hops.py).
+    # exit-db-N's TCP connection to the hop is pg-tls's (same network namespace), not Xray's.
+    # pg-tls serves the n-th of PG_UPSTREAM on its first port + n (exit-db-1 on 15432,
+    # exit-db-2 on 15433, ...: vless-hop/pg/relay-hops.py).
     if o["tag"].startswith("exit-db"):
         hops = [u.strip() for u in env["PG_UPSTREAM"].split(",") if u.strip()]
-        first = next(x for x in c["outbounds"] if x["tag"] == "exit-db")["settings"]["vnext"][0]["port"]
+        first = min(x["settings"]["vnext"][0]["port"] for x in c["outbounds"] if x["tag"].startswith("exit-db"))
         n = dport - first
         if not 0 <= n < len(hops):
             sys.exit(f"{o['tag']} dials port {dport}, but PG_UPSTREAM has {len(hops)} hop(s): run relay-hops.py")
