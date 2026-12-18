@@ -58,20 +58,14 @@ groups:
         labels: { severity: warning }
         annotations: { summary: "VPN slow (still working): {{ $labels.signal }} = {{ $value | printf \"%.4g\" }}" }
 
-      # The paths through the hop: exit-db (disguised as PostgreSQL, since 2026-12-17) and,
-      # until it is retired, exit-cdn-7 (plain TLS on the hop's port 443). The Cloudflare
-      # addresses (exit-cdn .. exit-cdn-6) are deprecated: kept for probing only, no alerts.
+      # The users' path: exit-db through the hop, disguised as PostgreSQL (since 2026-12-17;
+      # the plain TLS path on the hop's port 443, exit-cdn-7, was retired on 2026-12-18). The
+      # Cloudflare addresses (exit-cdn .. exit-cdn-6) are deprecated: probing only, no alerts.
       - alert: AllExitPathsDown
-        expr: max(xray_observatory_alive{host="relay", tag=~"exit-db.*|exit-cdn-7"}) == 0
+        expr: max(xray_observatory_alive{host="relay", tag=~"exit-db.*"}) == 0
         for: 2m
         labels: { severity: critical }
-        annotations: { summary: "Relay: every path through the hop failing health checks" }
-
-      - alert: HopPathDown
-        expr: max(xray_observatory_alive{host="relay", tag=~"exit-db.*"}) == 0
-        for: 10m
-        labels: { severity: warning }
-        annotations: { summary: "Relay: the hop path (exit-db) failing health checks for 10+ minutes" }
+        annotations: { summary: "Relay: the path through the hop (exit-db) failing health checks" }
 
       # steer.py writes every 5 s; while it is down the balancer is back to picking at random
       # (its ExecStopPost puts every outbound back).

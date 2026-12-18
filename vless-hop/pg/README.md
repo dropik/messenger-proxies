@@ -118,7 +118,7 @@ Passive traffic shape, compared on the wire with psql and PostgreSQL 18.7 (2026-
    from the hop only), then `cd exit && sudo docker compose up -d`. The tunnel role is created
    at PostgreSQL's first start; on an existing database run
    `sudo docker exec pg-db bash /docker-entrypoint-initdb.d/tunnel-role.sh`.
-2. Hop: `FORWARDS="443:8443 5432:5432"` in `/etc/hop-forward.env` (see `../forward.sh`), then
+2. Hop: `FORWARDS="5432:5432"` in `/etc/hop-forward.env` (see `../forward.sh`), then
    `sudo systemctl restart hop-forward`.
 3. Relay: `vless-hop/pg/relay-setup.sh /root/messenger-proxies/vless-relay`; copy the exit's
    `certs/server.sha256` to `vless-relay/pg/exit.sha256` and its `tunnel-password` to

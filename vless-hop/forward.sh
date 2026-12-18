@@ -5,7 +5,7 @@
 # should be configured. Settings in /etc/hop-forward.env:
 #   RELAY_IP=...      relay's public IPv4 (the only allowed source)
 #   EXIT_IP=...       exit's public IPv4
-#   FORWARDS="443:8443 5432:5432"   hop port:exit port pairs
+#   FORWARDS="5432:5432"   hop port:exit port pairs (until 2026-12-18 also 443:8443)
 #   (older form, still read when FORWARDS is unset: LISTEN_PORT=443, EXIT_PORT=8443)
 #   ADMIN_FROM=...    the only address allowed to SSH in (default: EXIT_IP, so log in with
 #                     "ssh -J exit hop"); ADMIN_FROM=any leaves SSH open to everyone
@@ -14,7 +14,7 @@
 # round trip to compare with the ports that go on to the exit.
 # Idempotent; run as root. Installed as /usr/local/sbin/hop-forward, run at boot by
 # hop-forward.service (after ufw). The exit must allow this hop's IP on each exit port
-# (8443: /etc/cdn-only-firewall/extra-v4 there; 5432: ufw, see pg/README.md). A pair removed
+# (5432: ufw, see pg/README.md; 8443 was /etc/cdn-only-firewall/extra-v4). A pair removed
 # from FORWARDS loses its nftables rule on the next run; delete its ufw route by hand.
 set -euo pipefail
 . /etc/hop-forward.env
