@@ -88,7 +88,19 @@ Passive traffic shape, compared on the wire with psql and PostgreSQL 18.7 (2026-
   `../../vless-relay/docker-compose.yml`) the exit's Xray answers every request at once with
   an HTTP/2 PING ACK: median delay 4-15 ms, the share of samples over 50 ms down from 50-76 %
   to 33-48 %, no handshake patterns, no change in page times, downloads or uploads. Answers
-  that take several round trips still show.
+  that take several round trips still showed, so pg-tls also keeps a beat (`--schedule
+  120-220`, the traffic schedule the paper proposes): a PING whenever nothing went out for
+  about a round trip, while the tunnel is in use. With it, samples over 50 ms dropped to
+  10-21 % (median 0 ms, at most one handshake pattern), where a real PostgreSQL with a web
+  app's mix of fast and slow queries (up to 2 s) shows 1-16 %. Same speed; about 1.3 KB/s
+  more while in use, nothing on an idle connection (it stops 60 s after the last traffic).
+  Other views of the same captures (2026-12-18, 20 sites + 10 MB; real PostgreSQL: a web
+  app's queries + a 10 MB result) moved towards PostgreSQL too: client bursts per second 2.4
+  -> 7.2 (PostgreSQL 4.8; its queries wait a round trip each, so it has a beat as well:
+  89 % of gaps 100-250 ms, ours 37 % -> 72 %), median client record 121 -> 39 B (52 B).
+  The beat pauses while the exit is sending: a PostgreSQL client reading a large result
+  stays silent (0 records per MB), and during a 250 KB/s stream (video) a steady beat sent
+  8-14 small client records per MB where paused it sends 2, as without it.
 - Still different: the TCP handshake on 5432 takes the relay-hop-exit round trip (~170 ms).
   Nothing else on the hop's address answers since 2026-12-18 (no ping, SSH only from the exit,
   and relay packets get a fresh TTL so none expires at the hop: `../forward.sh`), but the

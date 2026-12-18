@@ -46,7 +46,9 @@ class WindowMerger:
         self.ping = ping                              # 8-byte PING payload to send, or None
         self.started = False                          # a frame has passed after the preface
         self.last_feed = self.last_ping = 0.0
-        self.pings = 0
+        self.last_out = 0.0                           # when anything was last sent on
+        self.last_real = 0.0                          # when a frame other than flow control passed
+        self.pings = self.scheduled = 0
         self.chain = 0
         self.skip = len(PREFACE) if preface else 0    # the client's connection preface
         self.head = b""                               # partial frame header
@@ -62,7 +64,7 @@ class WindowMerger:
         if self.need >= len(data) and not self.skip:      # inside a passing frame: as it is
             self.need -= len(data)
             if self.ping:
-                self.last_feed = time.monotonic()
+                self.last_feed = self.last_out = self.last_real = time.monotonic()
             return data
         out = bytearray()
         now = time.monotonic() if self.ping else 0.0
@@ -109,9 +111,11 @@ class WindowMerger:
                         self.pings += 1
                         self.chain = 0
                     if self.ping:
-                        self.last_feed = now
+                        self.last_feed = self.last_real = now
                     out += h
                     self.need = length
+        if out and self.ping:
+            self.last_out = now
         return bytes(out)
 
     def next_ping(self):
@@ -122,7 +126,17 @@ class WindowMerger:
             return b""
         self.chain += 1
         self.pings += 1
-        self.last_ping = time.monotonic()
+        self.last_ping = self.last_out = time.monotonic()
+        return self._owed() + (8).to_bytes(3, "big") + bytes([PING, 0]) + bytes(4) + self.ping
+
+    def scheduled_ping(self):
+        """A PING (with any owed updates) for the traffic schedule, if the stream is at a frame
+        boundary; else b"" (the caller tries again shortly)."""
+        if not (self.ping and self.started and not self.need and not self.head
+                and self.frame is None):
+            return b""
+        self.scheduled += 1
+        self.last_ping = self.last_out = time.monotonic()
         return self._owed() + (8).to_bytes(3, "big") + bytes([PING, 0]) + bytes(4) + self.ping
 
     def _complete(self, h, payload, out):
@@ -172,6 +186,7 @@ class PingAckStripper:
     def __init__(self, ping, on_ack=None):
         self.ping = ping
         self.on_ack = on_ack        # called for each of our ACKs, after the server sent nothing else
+        self.last_real = 0.0        # when the server last sent a frame other than our ACKs
         self.other = False          # the server sent another frame since our last ACK
         self.head = b""
         self.need = 0
@@ -217,6 +232,7 @@ class PingAckStripper:
                     self.hold = [h, bytearray()]
                 else:
                     self.other = True
+                    self.last_real = time.monotonic()
                     out += h
                     self.need = length
         return bytes(out)

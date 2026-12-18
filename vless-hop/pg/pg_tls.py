@@ -51,6 +51,12 @@ outstanding, each returning ACK sends one more PING (at most four). The ACKs are
 so Xray's client never sees them. A published detector compares the TCP round trip with the
 delay between requests and answers (the exit still has to reach the site); this puts answers at
 the TCP round trip.
+
+With --schedule 120-220 as well, a PING also goes out whenever nothing else did for 120-220 ms
+(about the TCP round trip) while the tunnel is in use: the steady beat of instant answers, not
+the sites' delays, then sets the timing the detector sees (the traffic schedule the paper
+proposes). It stops 60 s after the last real traffic, so an idle connection stays silent;
+in use it costs about 1.3 KB/s (both directions together).
 """
 import argparse
 import asyncio
@@ -347,9 +353,46 @@ async def handle(lr, lw, pool, lctx):
         if more:
             w.write(more)
     down = PingAckStripper(token, again) if token else None
-    await asyncio.gather(pipe(lr, w, CLIENT_RECORD, up), pipe(r, lw, merger=down))
+    sched = asyncio.create_task(schedule(w, up, down, pool.a)) if token and pool.a.schedule else None
+    try:
+        await asyncio.gather(pipe(lr, w, CLIENT_RECORD, up), pipe(r, lw, merger=down))
+    finally:
+        if sched:
+            sched.cancel()
     if token:
         pool.stats["instant-replies"] += down.dropped
+        pool.stats["scheduled-pings"] += up.scheduled
+
+
+async def schedule(w, up, down, a):
+    """--schedule: while the tunnel is in use, something goes out at least every 120-220 ms
+    (about the TCP round trip): a PING when nothing else did, answered at once by the exit's
+    Xray. Answers then come at the TCP round trip on a steady beat, whatever the sites behind
+    the exit take (the traffic schedule proposed in the cross-layer RTT paper, NDSS 2025).
+    Stops --schedule-linger seconds after the last real frame either way, so an idle
+    connection stays silent. Pauses while the exit is sending (unless --schedule-busy): a
+    PostgreSQL client reading a large result sends nothing, and the merged flow control
+    (h2_window.py) keeps Xray's client nearly as quiet."""
+    lo, hi = a.schedule
+    gap = random.uniform(lo, hi)
+    while not w.is_closing():
+        now = time.monotonic()
+        due = up.last_out + gap
+        if now < due:
+            await asyncio.sleep(due - now)
+            continue
+        if now - max(up.last_real, down.last_real) > a.schedule_linger:
+            await asyncio.sleep(gap)                  # idle: silent until real traffic again
+            continue
+        if not a.schedule_busy and now - down.last_real < gap:
+            await asyncio.sleep(down.last_real + gap - now)   # the exit is sending: no beat
+            continue
+        frame = up.scheduled_ping()
+        if frame:
+            w.write(frame)
+            gap = random.uniform(lo, hi)
+        else:
+            await asyncio.sleep(0.005)                # a frame is passing: right after it
 
 
 async def watch_netns():
@@ -381,6 +424,12 @@ async def main():
     p.add_argument("--pool-idle", default="300-420", help="seconds an unused pooled connection is kept (range)")
     p.add_argument("--instant-replies", action="store_true",
                    help="a client burst after quiet gets an HTTP/2 PING the exit answers at once")
+    p.add_argument("--schedule", default="", help="with --instant-replies: a PING whenever nothing "
+                   "went out for this many ms (range, e.g. 120-220) while the tunnel is in use")
+    p.add_argument("--schedule-linger", type=float, default=60,
+                   help="seconds after the last real frame that the schedule keeps going")
+    p.add_argument("--schedule-busy", action="store_true",
+                   help="keep the schedule going while the exit is sending, too")
     p.add_argument("--watch-netns", action="store_true",
                    help="exit when the network namespace is gone (when sharing vless-relay's)")
     a = p.parse_args()
@@ -390,6 +439,9 @@ async def main():
     a.password = open(a.db_password_file, "rb").read().strip() if a.db_password_file else None
     lo, _, hi = a.pool_idle.partition("-")
     a.pool_idle = (float(lo), float(hi or lo))
+    if a.schedule:
+        lo, _, hi = a.schedule.partition("-")
+        a.schedule = (float(lo) / 1000, float(hi or lo) / 1000)
     a.max_opens = max(a.max_opens, 1)
     if not pin:
         log.warning("no pin: the server is not authenticated (testing only)")
