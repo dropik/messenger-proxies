@@ -402,6 +402,27 @@ async def schedule(w, up, down, a):
             await asyncio.sleep(0.005)                # a frame is passing: right after it
 
 
+async def check(a, ctx, pin, upstreams):
+    """--check: log in through each hop once, as pg-tls would, and close like libpq. Nothing
+    goes through the tunnel. Exit status 0 only if every hop worked."""
+    ok = True
+    for n, (host, port) in enumerate(upstreams):
+        name = f"hop {n + 1}" if len(upstreams) > 1 else "hop"
+        t = time.monotonic()
+        try:
+            r, w = await open_upstream(a, ctx, pin, host, int(port))
+        except UPSTREAM_ERRORS as e:
+            print(f"{name}: FAILED: {e.__class__.__name__ if not str(e) else e}", flush=True)
+            ok = False
+            continue
+        took = time.monotonic() - t
+        w.write(TERMINATE)
+        await w.drain()
+        w.close()
+        print(f"{name}: login {'and pin ' if pin else ''}ok in {took:.2f} s", flush=True)
+    return ok
+
+
 async def watch_netns():
     """Exit once the network namespace has only loopback left. pg-tls shares vless-relay's
     namespace (compose network_mode service:vless-relay); when vless-relay restarts, Docker
@@ -438,6 +459,8 @@ async def main():
                    help="seconds after the last real frame that the schedule keeps going")
     p.add_argument("--schedule-busy", action="store_true",
                    help="keep the schedule going while the exit is sending, too")
+    p.add_argument("--check", action="store_true",
+                   help="log in through each hop once, report, and exit (status 0 if all worked)")
     p.add_argument("--watch-netns", action="store_true",
                    help="exit when the network namespace is gone (when sharing vless-relay's)")
     a = p.parse_args()
@@ -457,6 +480,8 @@ async def main():
         log.warning("no pin: the server is not authenticated (testing only)")
     ctx = client_context()
     lctx = local_context(a.local_cert, a.local_key) if a.local_cert else None
+    if a.check:
+        raise SystemExit(0 if await check(a, ctx, pin, upstreams) else 1)
     lhost, lport = a.listen.rsplit(":", 1)
     servers = []
     for n, (host, port) in enumerate(upstreams):

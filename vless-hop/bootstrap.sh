@@ -12,19 +12,26 @@
 # Step 2 (after "ssh -i KEY debian@IP sudo true" works from your machine):
 #   sudo bash /root/bootstrap.sh --lock
 #     - SSH: keys only, no root login
+# or, to finish the hop in one go:
+#   sudo bash /root/bootstrap.sh --finish RELAY_IP EXIT_IP
+#     - --lock, then forwarding (forward.sh and hop-forward.service from the directory this
+#       script was started from, or /root/hop): port 5432 to the exit, from the relay only,
+#       and from then on SSH only from the exit (log in with -J). Check first that the exit
+#       reaches this server's SSH port, or you are locked out but for the provider's console.
 #
+# HOP_HOSTNAME sets the hostname (default hop-1). add-hop.ps1 runs both steps from your machine.
 # Safe to run again. Prints only the server's addresses and its SSH host key fingerprints.
 set -euo pipefail
 
 ADMIN=debian
-HOSTNAME_NEW=hop-1
+HOSTNAME_NEW=${HOP_HOSTNAME:-hop-1}
 export DEBIAN_FRONTEND=noninteractive
 
 [ "$(id -u)" -eq 0 ] || { echo "run as root" >&2; exit 1; }
 . /etc/os-release
 case "${ID:-}" in debian|ubuntu) ;; *) echo "expected Debian or Ubuntu, found ${ID:-unknown}" >&2; exit 1 ;; esac
 
-if [ "${1:-}" = "--lock" ]; then
+lock() {
     keys=/home/$ADMIN/.ssh/authorized_keys
     [ -s "$keys" ] || { echo "no key in $keys; run step 1 first" >&2; exit 1; }
     # 00- sorts before cloud-init's 50-*.conf; sshd uses the first value it reads.
@@ -37,6 +44,30 @@ EOF
     sshd -t
     systemctl reload ssh 2>/dev/null || systemctl reload sshd
     echo "SSH now accepts keys only, for user $ADMIN. Keep your current session open and test a new login."
+}
+
+if [ "${1:-}" = "--lock" ]; then
+    lock
+    exit 0
+fi
+
+if [ "${1:-}" = "--finish" ]; then
+    RELAY_IP=${2:-} EXIT_IP=${3:-}
+    ip4='^([0-9]{1,3}\.){3}[0-9]{1,3}$'
+    [[ $RELAY_IP =~ $ip4 && $EXIT_IP =~ $ip4 ]] || { echo "usage: bootstrap.sh --finish RELAY_IP EXIT_IP" >&2; exit 1; }
+    src=$(dirname "$(readlink -f "$0")")
+    [ -f "$src/forward.sh" ] || src=/root/hop
+    [ -f "$src/forward.sh" ] && [ -f "$src/hop-forward.service" ] \
+        || { echo "forward.sh and hop-forward.service not found next to this script or in /root/hop" >&2; exit 1; }
+    lock
+    install -m 755 "$src/forward.sh" /usr/local/sbin/hop-forward
+    install -m 644 "$src/hop-forward.service" /etc/systemd/system/hop-forward.service
+    printf 'RELAY_IP=%s\nEXIT_IP=%s\nFORWARDS="5432:5432"\n' "$RELAY_IP" "$EXIT_IP" > /etc/hop-forward.env
+    chmod 600 /etc/hop-forward.env
+    systemctl daemon-reload
+    systemctl enable hop-forward >/dev/null 2>&1
+    systemctl restart hop-forward
+    systemctl is-active --quiet hop-forward && echo "hop-forward running: 5432 to the exit, from the relay only; SSH from the exit only, no ping"
     exit 0
 fi
 
@@ -117,3 +148,4 @@ done
 echo
 echo "Next: from your machine, check  ssh -i <your key> $ADMIN@<ip> sudo true"
 echo "then run step 2:                 sudo bash /root/bootstrap.sh --lock"
+echo "              or, for a hop:     sudo bash /root/bootstrap.sh --finish RELAY_IP EXIT_IP"

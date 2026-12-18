@@ -141,7 +141,9 @@ pg-front, so the certificate, pin and passwords stay as they are. Each hop keeps
 and pacing, like an application with a primary and a replica. Up to four hops (the ports
 compose publishes for the probe).
 
-To add a hop (set it up as in `../README.md` first; on the exit nothing else changes):
+`../add-hop.ps1` does everything below from your machine, and `add-hop.sh HOP_IP` on the relay
+does step 2 with checks before and after (`--remove HOP_IP` takes one out). By hand, to add a
+hop (set it up as in `../README.md` first; on the exit nothing else changes):
 
 1. Exit: `sudo ./exit/setup.sh NEW_HOP_IP` (adds the ufw rule for 5432; keeps the
    certificate and passwords).
