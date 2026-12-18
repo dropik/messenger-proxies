@@ -25,10 +25,17 @@ ReadyForQuery), pg-front ends that session with a Terminate and passes the rest 
 connection to the exit's Xray inbound (TLS, ALPN h2) when the client sends its first bytes,
 which may be minutes later: pg-tls logs in ahead and keeps connections in a pool. A client
 that leaves without using its connection (Terminate, as libpq sends) gets what PostgreSQL does
-then: close_notify and FIN. Without the password nobody gets past PostgreSQL. Xray's flow-control messages toward the client are merged (h2_window.py).
+then: close_notify, and a reset for the client's close_notify that PostgreSQL leaves unread. Without the password nobody gets past PostgreSQL. Xray's flow-control messages toward the client are merged (h2_window.py).
 
 Any other opening (plain StartupMessage, GSSENCRequest, CancelRequest, garbage) goes to the real
 PostgreSQL as it is. No addresses are logged.
+
+Timing as PostgreSQL's: the connection to the real PostgreSQL is opened when the client connects
+(PostgreSQL starts its process then), so its own timers run from the client's connection and its
+TLS handshake with pg-front is done before the client's StartupMessage arrives. Until that
+message is complete, one deadline from the connection (--authentication-timeout, 60 s as
+PostgreSQL's) covers every step, and at it the connection ends as PostgreSQL's process exiting
+does: no close_notify. Checked by tests/test_timing.py.
 """
 import argparse
 import asyncio
@@ -36,6 +43,7 @@ import logging
 import socket
 import ssl
 import struct
+import tempfile
 
 from h2_window import WindowMerger
 
@@ -50,6 +58,20 @@ stats = {"tunnel": 0, "tunnel-unused": 0, "postgres-tls": 0, "postgres-raw": 0, 
          "failed": 0, "window-updates-in": 0, "window-updates-out": 0}
 
 
+# PostgreSQL's built-in group for TLS 1.2 DHE ciphers when ssl_dh_params_file is unset (2048-bit
+# MODP, RFC 3526 group 14). Without it OpenSSL leaves the DHE ciphers out, which nmap lists.
+DH_PARAMS = """\
+-----BEGIN DH PARAMETERS-----
+MIIBCAKCAQEA///////////JD9qiIWjCNMTGYouA3BzRKQJOCIpnzHQCC76mOxOb
+IlFKCHmONATd75UZs806QxswKwpt8l8UN0/hNW1tUcJF5IW1dmJefsb0TELppjft
+awv/XLb0Brft7jhr+1qJn6WunyQRfEsf5kkoZlHs5Fs9wgB8uKFjvwWY2kg2HFXT
+mmkWP6j9JM9fg2VdI9yjrZYcYvNWIIVSu57VKQdwlpZtZww1Tkq8mATxdGwIyhgh
+fDKQXkYuNs474553LBgOhgObJ4Oi7Aeij7XFXfBvTFLJ3ivL9pVYFxg5lUl86pVq
+5RXSJhiY+gUQFXKOWoqsqmj//////////wIBAg==
+-----END DH PARAMETERS-----
+"""
+
+
 def server_context(cert, key):
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     ctx.load_cert_chain(cert, key)
@@ -59,6 +81,10 @@ def server_context(cert, key):
     ctx.num_tickets = 0
     ctx.minimum_version = ssl.TLSVersion.TLSv1_2       # ssl_min_protocol_version default
     ctx.set_alpn_protocols(["postgresql"])
+    with tempfile.NamedTemporaryFile("w", suffix=".pem") as f:
+        f.write(DH_PARAMS)
+        f.flush()
+        ctx.load_dh_params(f.name)
     return ctx
 
 
@@ -128,6 +154,7 @@ class TLS:
         self.pre = pre              # bytes received before TLS began (PostgreSQL has them buffered)
         self.after = 0              # bytes received since
         self.eof = False            # the client ended the stream (close_notify or TCP close)
+        self.notified = False       # by close_notify
 
     async def flush(self):
         data = self.out.read()
@@ -143,9 +170,11 @@ class TLS:
         return d
 
     async def first_record(self):
-        """Gather the first TLS record (the ClientHello) before OpenSSL sees anything."""
+        """Gather the first TLS record (the ClientHello) before OpenSSL sees anything. Only a
+        header OpenSSL would wait on: one it refuses at once (major version not 3, longer than
+        18432) goes to it as it is, so the connection ends as PostgreSQL's does (tests/)."""
         buf = self.pre
-        while len(buf) < 5 or (buf[0] == 0x16 and len(buf) < 5 + struct.unpack("!H", buf[3:5])[0]
+        while len(buf) < 5 or (buf[0] == 0x16 and buf[1] == 3 and len(buf) < 5 + struct.unpack("!H", buf[3:5])[0]
                                 and struct.unpack("!H", buf[3:5])[0] <= 18432):
             buf += await self.more()
         return buf
@@ -183,7 +212,7 @@ class TLS:
             except ssl.SSLZeroReturnError:
                 d = b""
             if not d:               # close_notify: Python returns b"" here, again on every call
-                self.eof = True
+                self.eof = self.notified = True
                 break
             chunks.append(d)
         await self.flush()
@@ -205,22 +234,30 @@ class TLS:
             pass
         self.w.close()
 
+    async def exit(self):
+        """As PostgreSQL's process ending after a client's Terminate: close_notify, and the
+        process exits a moment later. OpenSSL there reads no further than the Terminate's record,
+        so what the client sent after it (libpq and pg-tls send their close_notify at once) is
+        left unread, and the kernel answers it with a reset; FIN only if nothing came."""
+        try:
+            self.obj.unwrap()
+        except ssl.SSLError:
+            pass
+        try:
+            await self.flush()
+        except ConnectionError:
+            pass
+        await asyncio.sleep(0.002)
+        if self.notified or self.inc.pending or self.r._buffer:
+            reset(self.w)
+        else:
+            self.w.close()
+
 
 async def connect(addr, tls=None):
     host, port = addr.rsplit(":", 1)
     r, w = await asyncio.wait_for(asyncio.open_connection(host, int(port), ssl=tls), 10)
     nodelay(w)
-    return r, w
-
-
-async def connect_pg_tls(addr, ctx):
-    """The local PostgreSQL over TLS, opened the way libpq does; plain if it has TLS off."""
-    r, w = await connect(addr)
-    w.write(struct.pack("!II", 8, SSL_REQUEST))
-    await w.drain()
-    answer = await asyncio.wait_for(r.readexactly(1), 10)
-    if answer == b"S":
-        await asyncio.wait_for(w.start_tls(ctx), 10)
     return r, w
 
 
@@ -269,19 +306,71 @@ async def to_tls(reader, tls, merger=None):
         await tls.close()
 
 
+class Backend:
+    """The connection to the real PostgreSQL, opened when the client connects: PostgreSQL starts
+    a process per connection then too, so its own timers (authentication_timeout) run from the
+    client's connection, and its TLS handshake with us happens while the client's does, instead
+    of adding milliseconds to the client's first message (tests/test_timing.py)."""
+
+    def __init__(self, addr):
+        self.conn = asyncio.create_task(connect(addr))
+        self.tls = None
+
+    def start_tls(self, ctx):
+        """SSLRequest and TLS toward PostgreSQL, in the background; plain if it has TLS off."""
+        async def run():
+            r, w = await self.conn
+            w.write(struct.pack("!II", 8, SSL_REQUEST))
+            await w.drain()
+            answer = await asyncio.wait_for(r.readexactly(1), 10)
+            if answer == b"S":
+                await asyncio.wait_for(w.start_tls(ctx), 10)
+            return r, w
+        self.tls = asyncio.create_task(run())
+
+    async def plain(self):
+        return await self.conn
+
+    async def secure(self):
+        return await self.tls
+
+    def drop(self):
+        """Give up the connection (the client left or timed out before its StartupMessage)."""
+        def close(t):
+            if not t.cancelled() and t.exception() is None:
+                t.result()[1].close()
+        for t in (self.tls, self.conn):
+            if t is not None and not t.done():
+                t.cancel()
+        if self.tls is not None:
+            self.tls.add_done_callback(lambda t: t.cancelled() or t.exception())   # retrieved
+        self.conn.add_done_callback(close)
+
+
 async def handle(cr, cw, a, sctx, tctx, bctx):
+    # Until the StartupMessage is complete everything shares one deadline from the connection, as
+    # PostgreSQL's authentication_timeout does; at it PostgreSQL's process exits: the connection
+    # ends without a close_notify (FIN, or a reset if it left bytes unread).
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + a.authentication_timeout
+
+    def left():
+        return max(0.0, deadline - loop.time())
+    backend = Backend(a.postgres)
     try:
         nodelay(cw)
-        first = await asyncio.wait_for(cr.readexactly(8), 60)
+        first = await asyncio.wait_for(cr.readexactly(8), left())
         length, code = struct.unpack("!II", first)
         if length == 8 and code == SSL_REQUEST:
+            backend.start_tls(bctx)
             cw.write(b"S")
             await cw.drain()
             pre = first[8:]
         elif first[0] == 0x16:
+            backend.start_tls(bctx)
             pre = first
         else:
-            ur, uw = await connect(a.postgres)
+            ur, uw = await backend.plain()
             uw.write(first)
             await uw.drain()
             stats["postgres-raw"] += 1
@@ -289,6 +378,7 @@ async def handle(cr, cw, a, sctx, tctx, bctx):
             return
     except (OSError, asyncio.TimeoutError, asyncio.IncompleteReadError):
         stats["failed"] += 1
+        backend.drop()
         cw.close()
         return
 
@@ -297,50 +387,59 @@ async def handle(cr, cw, a, sctx, tctx, bctx):
     cr._buffer.clear()
     tls = TLS(sctx, cr, cw, pre)
     try:
-        hello = await asyncio.wait_for(tls.first_record(), 60)
+        hello = await asyncio.wait_for(tls.first_record(), left())
         alpn = client_alpn(hello)
         if alpn is not None and b"postgresql" not in alpn:
             cw.write(ALERT_NO_APP_PROTOCOL)
             await cw.drain()
             cw.close()
+            backend.drop()
             stats["refused-alpn"] += 1
             return
-        await asyncio.wait_for(tls.handshake(hello), 30)
+        await asyncio.wait_for(tls.handshake(hello), left())
     except ssl.SSLError:
         try:
             await tls.flush()                   # OpenSSL's alert, if it made one
         except ConnectionError:
             pass
         reset(cw) if tls.unread_after() else cw.close()
+        backend.drop()
         stats["failed"] += 1
         return
     except (OSError, asyncio.TimeoutError):
-        cw.close()
+        reset(cw) if tls.unread_after() else cw.close()
+        backend.drop()
         stats["failed"] += 1
         return
 
     if first[0] == 0x16 and tls.obj.selected_alpn_protocol() != "postgresql":
         await tls.close()                       # PostgreSQL requires ALPN with direct TLS
+        backend.drop()
         stats["failed"] += 1
         return
 
     # Inside TLS everything goes to the real PostgreSQL, as it arrives. pg-front only reads along
     # the StartupMessage for the role the client asks for.
     try:
-        head = await asyncio.wait_for(tls.recv(), 60)
+        head = await asyncio.wait_for(tls.recv(), left())
         if not head:
             raise ConnectionError("closed")
-        ur, uw = await connect_pg_tls(a.postgres, bctx)
-        uw.write(head)
         while startup_incomplete(head):
-            d = await asyncio.wait_for(tls.recv(), 60)
+            d = await asyncio.wait_for(tls.recv(), left())
             if not d:
                 break
-            uw.write(d)
             head += d
+        ur, uw = await asyncio.wait_for(backend.secure(), left())
+        uw.write(head)
         await uw.drain()
-    except (OSError, asyncio.TimeoutError, asyncio.IncompleteReadError, ssl.SSLError):
+    except asyncio.TimeoutError:
+        reset(cw) if tls.unread_after() else cw.close()      # as PostgreSQL's process exiting
+        backend.drop()
+        stats["failed"] += 1
+        return
+    except (OSError, asyncio.IncompleteReadError, ssl.SSLError):
         await tls.close()
+        backend.drop()
         stats["failed"] += 1
         return
     if a.tunnel_user and startup_user(head) == a.tunnel_user.encode():
@@ -425,7 +524,7 @@ async def login_then_tunnel(tls, ur, uw, a, tctx):
         if not first:
             raise ConnectionError("closed")
         if first == TERMINATE:                # a pool closing a connection it did not use
-            await tls.close()
+            await tls.exit()
             stats["tunnel-unused"] += 1
             return
         tr, tw = await connect(a.tunnel, tctx)
@@ -461,6 +560,9 @@ async def main():
     p.add_argument("--tunnel-user", help="the role whose successful login opens the tunnel")
     p.add_argument("--postgres", default="127.0.0.1:55432",
                    help="the real PostgreSQL (ssl=on with the same certificate)")
+    p.add_argument("--authentication-timeout", type=float, default=60,
+                   help="seconds from the connection to a complete StartupMessage: the real "
+                        "PostgreSQL's authentication_timeout")
     a = p.parse_args()
     sctx, tctx, bctx = server_context(a.cert, a.key), tunnel_context(), backend_context()
     host, port = a.listen.rsplit(":", 1)

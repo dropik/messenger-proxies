@@ -55,7 +55,8 @@ the TCP round trip.
 With --schedule 120-220 as well, a PING also goes out whenever nothing else did for 120-220 ms
 (about the TCP round trip) while the tunnel is in use: the steady beat of instant answers, not
 the sites' delays, then sets the timing the detector sees (the traffic schedule the paper
-proposes). It stops 60 s after the last real traffic, so an idle connection stays silent;
+proposes). Like every PING here it waits for the previous one's answer (5-50 ms after it), as
+a client running one query after another: an answer never comes back sooner than a round trip. It stops 60 s after the last real traffic, so an idle connection stays silent;
 in use it costs about 1.3 KB/s (both directions together).
 
 Several hops: --upstream takes a comma-separated list. The n-th hop (counting from 0) is served
@@ -84,6 +85,7 @@ SSL_REQUEST = struct.pack("!II", 8, 80877103)
 CLIENT_RECORD = 8196            # plaintext per TLS record toward the server (libpq's size)
 USER_TIMEOUT_MS = 30000
 TERMINATE = b"X\0\0\0\x04"
+THINK = (0.005, 0.05)           # --schedule: seconds after a PING's answer before the next
 log = logging.getLogger("pg-tls")
 
 
@@ -359,7 +361,7 @@ async def handle(lr, lw, pool, lctx):
         more = up.next_ping()
         if more:
             w.write(more)
-    down = PingAckStripper(token, again) if token else None
+    down = PingAckStripper(token, again, up.acked) if token else None
     sched = asyncio.create_task(schedule(w, up, down, pool.a)) if token and pool.a.schedule else None
     try:
         await asyncio.gather(pipe(lr, w, CLIENT_RECORD, up), pipe(r, lw, merger=down))
@@ -375,16 +377,18 @@ async def schedule(w, up, down, a):
     """--schedule: while the tunnel is in use, something goes out at least every 120-220 ms
     (about the TCP round trip): a PING when nothing else did, answered at once by the exit's
     Xray. Answers then come at the TCP round trip on a steady beat, whatever the sites behind
-    the exit take (the traffic schedule proposed in the cross-layer RTT paper, NDSS 2025).
+    the exit take (the traffic schedule proposed in the cross-layer RTT paper, NDSS 2025). As
+    a client running one query after another: never while a PING is unanswered, and 5-50 ms
+    after the answer at the earliest (tests/test_e2e.py, test_9).
     Stops --schedule-linger seconds after the last real frame either way, so an idle
     connection stays silent. Pauses while the exit is sending (unless --schedule-busy): a
     PostgreSQL client reading a large result sends nothing, and the merged flow control
     (h2_window.py) keeps Xray's client nearly as quiet."""
     lo, hi = a.schedule
-    gap = random.uniform(lo, hi)
+    gap, think = random.uniform(lo, hi), random.uniform(*THINK)
     while not w.is_closing():
         now = time.monotonic()
-        due = up.last_out + gap
+        due = max(up.last_out + gap, up.last_ack + think)
         if now < due:
             await asyncio.sleep(due - now)
             continue
@@ -394,10 +398,13 @@ async def schedule(w, up, down, a):
         if not a.schedule_busy and now - down.last_real < gap:
             await asyncio.sleep(down.last_real + gap - now)   # the exit is sending: no beat
             continue
+        if up.waiting(now):
+            await asyncio.sleep(0.005)                # our last PING is unanswered: after its answer
+            continue
         frame = up.scheduled_ping()
         if frame:
             w.write(frame)
-            gap = random.uniform(lo, hi)
+            gap, think = random.uniform(lo, hi), random.uniform(*THINK)
         else:
             await asyncio.sleep(0.005)                # a frame is passing: right after it
 

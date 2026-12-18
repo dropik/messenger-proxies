@@ -20,7 +20,9 @@ headers only; other frames pass through as they arrive, payloads included, witho
 
 pg-tls also uses it for instant replies (WindowMerger(ping=...), PingAckStripper): a PING in
 front of a client frame that follows quiet, more while the server's answer is outstanding, and
-the server's PING ACKs to them removed (see pg_tls.py).
+the server's PING ACKs to them removed (see pg_tls.py). Never two PINGs unanswered at once: a
+PostgreSQL client waits for a query's answer before it sends the next, so an observer never
+sees an answer come back sooner than a round trip after a request.
 """
 import os
 import struct
@@ -31,6 +33,7 @@ SETTINGS, PING, WINDOW_UPDATE = 4, 6, 8
 PING_QUIET = 0.03           # a client burst after this much quiet gets a PING in front
 PING_GAP = 0.1              # and at most one PING per this long
 PING_CHAIN = 4              # PINGs more while the server's answer is still outstanding
+PING_LOST = 2.0             # a PING unanswered this long counts as lost
 DEFAULT_WINDOW = 65535
 MAX_THRESHOLD = 512 << 10
 
@@ -50,6 +53,8 @@ class WindowMerger:
         self.last_real = 0.0                          # when a frame other than flow control passed
         self.pings = self.scheduled = 0
         self.chain = 0
+        self.unanswered = 0                           # our PINGs the server has not answered yet
+        self.last_ack = 0.0                           # when the last answer to one came
         self.skip = len(PREFACE) if preface else 0    # the client's connection preface
         self.head = b""                               # partial frame header
         self.need = 0                                 # payload bytes of a passing frame
@@ -105,10 +110,11 @@ class WindowMerger:
                 else:
                     out += self._owed()                   # owed updates before the next frame
                     if (self.ping and now - self.last_feed >= PING_QUIET
-                            and now - self.last_ping >= PING_GAP):
+                            and now - self.last_ping >= PING_GAP and not self.waiting(now)):
                         out += (8).to_bytes(3, "big") + bytes([PING, 0]) + bytes(4) + self.ping
                         self.last_ping = now
                         self.pings += 1
+                        self.unanswered += 1
                         self.chain = 0
                     if self.ping:
                         self.last_feed = self.last_real = now
@@ -118,25 +124,40 @@ class WindowMerger:
             self.last_out = now
         return bytes(out)
 
+    def waiting(self, now):
+        """One of our PINGs is still unanswered."""
+        if self.unanswered and now - self.last_ping > PING_LOST:
+            self.unanswered = 0
+        return self.unanswered > 0
+
+    def acked(self):
+        """The server answered one of our PINGs."""
+        self.unanswered = max(0, self.unanswered - 1)
+        self.last_ack = time.monotonic()
+
     def next_ping(self):
         """Another PING (with any owed updates) while waiting for the server, if the stream
-        is at a frame boundary and the chain is not used up; else b""."""
+        is at a frame boundary, no PING is unanswered and the chain is not used up; else b""."""
+        now = time.monotonic()
         if not (self.ping and self.started and not self.need and not self.head
-                and self.frame is None and self.chain < PING_CHAIN):
+                and self.frame is None and self.chain < PING_CHAIN and not self.waiting(now)):
             return b""
         self.chain += 1
         self.pings += 1
-        self.last_ping = self.last_out = time.monotonic()
+        self.unanswered += 1
+        self.last_ping = self.last_out = now
         return self._owed() + (8).to_bytes(3, "big") + bytes([PING, 0]) + bytes(4) + self.ping
 
     def scheduled_ping(self):
         """A PING (with any owed updates) for the traffic schedule, if the stream is at a frame
-        boundary; else b"" (the caller tries again shortly)."""
+        boundary and no PING is unanswered; else b"" (the caller tries again shortly)."""
+        now = time.monotonic()
         if not (self.ping and self.started and not self.need and not self.head
-                and self.frame is None):
+                and self.frame is None and not self.waiting(now)):
             return b""
         self.scheduled += 1
-        self.last_ping = self.last_out = time.monotonic()
+        self.unanswered += 1
+        self.last_ping = self.last_out = now
         return self._owed() + (8).to_bytes(3, "big") + bytes([PING, 0]) + bytes(4) + self.ping
 
     def _complete(self, h, payload, out):
@@ -183,9 +204,10 @@ class PingAckStripper:
     """Drops the PING ACKs answering a WindowMerger's own PINGs (payload `ping`) from what the
     server sends, so Xray's client never sees them. Everything else passes as it arrives."""
 
-    def __init__(self, ping, on_ack=None):
+    def __init__(self, ping, on_ack=None, acked=None):
         self.ping = ping
         self.on_ack = on_ack        # called for each of our ACKs, after the server sent nothing else
+        self.acked = acked          # called for each of our ACKs
         self.last_real = 0.0        # when the server last sent a frame other than our ACKs
         self.other = False          # the server sent another frame since our last ACK
         self.head = b""
@@ -214,6 +236,8 @@ class PingAckStripper:
                     self.hold = None
                     if h[4] & 1 and bytes(buf) == self.ping:
                         self.dropped += 1
+                        if self.acked:
+                            self.acked()
                         if self.on_ack and not self.other:
                             self.on_ack()
                         self.other = False

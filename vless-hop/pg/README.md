@@ -63,7 +63,68 @@ Verified on 2026-12-17 (python:3.13.18 / OpenSSL 3.5.9; PostgreSQL and psql 18.7
   through pg-front.
 - A loopback tunnel carried 19 MB/s on one CPU core, every request on one connection.
 
-Re-check after changing any of the images: their OpenSSL builds make the handshakes.
+Re-check after changing any of the images: their OpenSSL builds make the handshakes. That is
+what **tests/** is for (below).
+
+## Tests
+
+`bash tests/run.sh` (or `--units` for the unit tests alone, in seconds) on any machine with
+Docker, Python 3.11+ and openssl; GitHub Actions runs it on every push that touches this
+folder, the compose files or the Xray examples (`.github/workflows/pg-tests.yml`). The Docker
+tests use the images pinned in the compose files and throwaway containers, keys and passwords
+on 127.0.0.1 (ports 56400-56439), so they check exactly what would be deployed and touch
+nothing live; nothing leaves the machine. About six minutes.
+
+- **test_units.py** (no Docker): h2_window's merging (order, sums, never granting more, at
+  most 512 KB owed, independent of chunking), the instant-reply PINGs and the ACKs removed,
+  pg-tls's login against a strict SCRAM-SHA-256-PLUS server (libpq's StartupMessage and nonce,
+  channel binding, a wrong server signature refused), 8196-byte records, the pool's pacing and
+  retiring, the beat (on, paused while the exit sends, silent after the linger, never two
+  PINGs unanswered), pg-front's
+  ClientHello and StartupMessage parsing.
+- **test_parity.py**: pg-tls's opening and ClientHello against psql's, byte for byte after
+  masking; pg-front against the PostgreSQL behind it on every probe listed above (wire probes,
+  psql, `openssl s_client`; `PGTEST_SLOW=1` adds the 60 s idle connection), nmap 7.98's
+  service detection with all probes and its TLS scripts (every cipher per TLS version,
+  certificate), and the TLS 1.2 DHE group.
+- **test_timing.py**: what a prober can time, pg-front against PostgreSQL: twelve kinds of
+  stalled connection (nothing sent, a partial ClientHello, TLS and no StartupMessage, no
+  password, each also after waiting 20 s first) must end the same way within a second; the
+  median answer to the SSLRequest, the ClientHello, the StartupMessage and a wrong password
+  within 5 ms of PostgreSQL's; an unused pooled connection leaving (Terminate, close_notify)
+  must end in a reset as often.
+- **test_e2e.py**: the whole leg on loopback (Xray client with exit-db-1's settings, pg-tls with
+  the relay's flags, pg-front, PostgreSQL, the exit's Xray inbound), with a recorder between
+  pg-tls and pg-front noting every TLS record: data intact both ways; the pooled opening is
+  psql's login record for record (differing only by psql's `application_name`); 8213-byte
+  records upstream; 42 upstream records in a paced 20 MB download (2125 without the merging);
+  the beat while an answer is outstanding, silence after it; the pool's pacing and libpq's
+  close; `pg_tls.py --check` with a wrong pin or password; over a 160 ms delay line, with a
+  browser's kept-alive requests to sites taking up to a second, answers at the round trip
+  (median within 15 ms of it, under 30 % more than 50 ms later, under half sooner; measured
+  +1 ms, 0 %, 37 %; without instant replies +152 ms and 54 % later).
+
+Checked 2026-12-18 by breaking the code on purpose: Python's default cipher list in pg-tls, session
+tickets left on in pg-front, 16 KB records and the merging turned off each make tests fail. The
+first run found a difference: behind a TLS record header that PostgreSQL's OpenSSL refuses at
+once (major version not 3), pg-front waited for the rest of the record instead of closing; fixed.
+The timing and nmap tests found five more. In pg-tls: the beat sent PINGs before the previous
+one was answered (median answer 50-90 ms sooner than a round trip; fixed, see above). In
+pg-front:
+- a fresh 60 s timer per step where PostgreSQL has one from the connection
+  (authentication_timeout): a prober that connected, waited 20 s and sent an SSLRequest saw
+  pg-front close at 80 s, PostgreSQL at 60 s;
+- a close_notify when that timer ran out, where PostgreSQL's process just exits;
+- PostgreSQL's built-in 2048-bit DH group was missing, so the 20 TLS 1.2 DHE ciphers nmap lists
+  for PostgreSQL were not offered;
+- after an unused pooled connection's Terminate, PostgreSQL leaves the client's close_notify
+  unread and the kernel resets (31 of 32 times), where pg-front read it and closed with FIN
+  (24 of 30).
+pg-front now opens its connection to PostgreSQL when the client connects (as PostgreSQL starts
+its process then), which also took the StartupMessage's answer from 8 ms to 3 ms (PostgreSQL:
+1 ms).
+Not covered: timings over a real network (the detectors' measurements above) and the hop's
+forwarding (`../forward.sh`).
 
 Passive traffic shape, compared on the wire with psql and PostgreSQL 18.7 (2026-12-17):
 - Matched: the opening is a real login (psql: >85 <65 >103 <115 >203 <550 bytes per record;
@@ -100,7 +161,11 @@ Passive traffic shape, compared on the wire with psql and PostgreSQL 18.7 (2026-
   89 % of gaps 100-250 ms, ours 37 % -> 72 %), median client record 121 -> 39 B (52 B).
   The beat pauses while the exit is sending: a PostgreSQL client reading a large result
   stays silent (0 records per MB), and during a 250 KB/s stream (video) a steady beat sent
-  8-14 small client records per MB where paused it sends 2, as without it.
+  8-14 small client records per MB where paused it sends 2, as without it. Since 2026-12-18
+  no PING goes out while another is unanswered: with a beat shorter than the round trip
+  (120-220 ms against ~170 ms) answers to the previous PING used to come back 0-60 ms after
+  the next, sooner than any reply could, where a client running one query after another never
+  has two outstanding (found by tests/test_e2e.py over a 160 ms delay line).
 - Still different: the TCP handshake on 5432 takes the relay-hop-exit round trip (~170 ms).
   Nothing else on the hop's address answers since 2026-12-18 (no ping, SSH only from the exit,
   and relay packets get a fresh TTL so none expires at the hop: `../forward.sh`), but the
