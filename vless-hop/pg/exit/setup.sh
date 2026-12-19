@@ -5,7 +5,8 @@
 # 10 years, CN and subjectAltName = CERT_NAME, default pg-01), its pin certs/server.sha256
 # for the relay, a copy of it for the real PostgreSQL (certs-db/), a random password for that
 # PostgreSQL and one for the tunnel role (tunnel-password, copy it to the relay as
-# vless-relay/pg/db.password); opens port 5432 to the hops only. Prints no secrets. Re-run it
+# vless-relay/pg/db.password); opens port 5432 to the hops only; sets the host's TCP to BBR
+# without slow start after idle, as on the relay. Prints no secrets. Re-run it
 # with a new hop's address to add one (it keeps the certificate and passwords); to remove one:
 #   ufw delete allow proto tcp from OLD_HOP_IP to any port 5432
 # Then:
@@ -47,3 +48,22 @@ for h in "${HOP_LIST[@]}"; do
     ufw allow proto tcp from "$h" to any port 5432 comment pg-front >/dev/null
 done
 echo "port 5432 open to ${#HOP_LIST[@]} hop(s) only"
+
+# Downloads reach the relay from here (pg-front -> hop -> relay, ~170 ms, lossy in the
+# evenings): BBR instead of cubic, and pooled connections keep their congestion window across
+# the idle pauses between requests. Kernel settings only, nothing on the wire PostgreSQL-
+# specific; the relay has the same (../../../vless-relay/README.md). 2026-12-19: 10 MB through
+# a hop 1.11 -> 0.80 s, 1 MB after 3 s idle 0.48 -> 0.38 s. Connections opened before keep
+# cubic: restart pg-front afterwards (docker compose restart pg-front).
+echo tcp_bbr > /etc/modules-load.d/bbr.conf
+modprobe tcp_bbr
+cat > /etc/sysctl.d/90-tcp-tuning.conf <<'CONF'
+# Long, lossy path to the relay (via the hops, ~170 ms): BBR instead of cubic, and keep the
+# congestion window across idle pauses (pooled connections sit idle between requests).
+# BBR paces by itself; fq for new qdiscs.
+net.core.default_qdisc = fq
+net.ipv4.tcp_congestion_control = bbr
+net.ipv4.tcp_slow_start_after_idle = 0
+CONF
+sysctl -q -p /etc/sysctl.d/90-tcp-tuning.conf
+echo "TCP: $(cat /proc/sys/net/ipv4/tcp_congestion_control), slow start after idle $(cat /proc/sys/net/ipv4/tcp_slow_start_after_idle)"
