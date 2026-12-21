@@ -4,7 +4,8 @@
 Collects, all optional:
   --xray NAME=URL          Xray metrics endpoint (/debug/vars): traffic per inbound/outbound,
                            observatory (path health), Go memory.
-  --container NAME         Docker container: running, start time, OOM-killed.
+  --container NAME         Docker container: running, start time, OOM-killed, memory and its
+                           limit (cgroup v2: memory.current, memory.max).
   --cert NAME=PATH         certificate expiry (PEM, first certificate in the file).
   --log NAME=CONTAINER=RE  cumulative count of container log lines matching RE.
                            Only counts are kept; log lines are never stored.
@@ -98,11 +99,22 @@ def collect_xray(out, name, url):
 def collect_containers(out, names):
     for n in names:
         r = run(["docker", "inspect", "-f",
-                 "{{.State.Running}} {{.State.StartedAt}} {{.State.OOMKilled}}", n])
+                 "{{.State.Running}} {{.State.StartedAt}} {{.State.OOMKilled}} {{.Id}}", n])
         if r.returncode != 0:
             out.add("container_running", 0, "Container is running", name=n)
             continue
-        running, started, oom = r.stdout.split()
+        running, started, oom, cid = r.stdout.split()
+        cg = f"/sys/fs/cgroup/system.slice/docker-{cid}.scope"
+        try:
+            with open(f"{cg}/memory.current") as f:
+                out.add("container_memory_bytes", f.read().strip(),
+                        "Container's memory (cgroup memory.current: its own, file cache, sockets)", name=n)
+            with open(f"{cg}/memory.max") as f:
+                limit = f.read().strip()
+            if limit.isdigit():
+                out.add("container_memory_limit_bytes", limit, "Container's memory limit", name=n)
+        except OSError:
+            pass                                # not running, or not cgroup v2 with systemd
         out.add("container_running", 1 if running == "true" else 0, "Container is running", name=n)
         out.add("container_oom_killed", 1 if oom == "true" else 0,
                 "Container's last exit was an OOM kill", name=n)

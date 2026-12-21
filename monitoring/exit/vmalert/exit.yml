@@ -41,6 +41,14 @@ groups:
         labels: { severity: warning, type: event }
         annotations: { summary: "{{ $labels.host }}: container {{ $labels.name }} restarted (all its connections dropped)" }
 
+      # Near its limit a container's process slows down before it is killed (the kernel
+      # evicts its program's own pages): 2026-12-21, pg-tls stalled both hops for 25 min.
+      - alert: ContainerMemoryHigh
+        expr: container_memory_bytes / container_memory_limit_bytes > 0.8
+        for: 10m
+        labels: { severity: warning }
+        annotations: { summary: "{{ $labels.host }}: container {{ $labels.name }} at {{ $value | humanizePercentage }} of its memory limit" }
+
       - alert: HostRebooted
         expr: node_time_seconds - node_boot_time_seconds < 900   # boot time itself jitters
         labels: { severity: warning, type: event }

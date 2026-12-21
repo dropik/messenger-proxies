@@ -64,6 +64,13 @@ on the --listen port + n, so the relay has one Xray outbound per hop (exit-db-1 
 on 15433, ...: relay-hops.py writes them) and its balancer and steering treat each hop as a path
 of its own. Every hop forwards to the same pg-front, so the pin and the login are the same; each
 hop has its own pool and its own pacing, as an application keeps one pool per database server.
+
+Memory: a closed connection's asyncio TLS objects reference each other, so only Python's full
+garbage collection frees them, with their 256 KB buffer and OpenSSL state (about 0.4 MB each).
+Python runs one only once long-lived objects have grown by a quarter: here, after hundreds of
+closed connections, hours apart. Until 2026-12-21 pg-tls grew about 6 MB an hour to its
+container's limit and was killed every 4-6 hours; once, after a reboot, it crawled at the limit
+for 25 minutes instead (both hops timed out). So a full collection runs every minute (a few ms).
 """
 import argparse
 import asyncio
@@ -72,6 +79,7 @@ import hashlib
 import hmac
 import logging
 import collections
+import gc
 import os
 import random
 import socket
@@ -86,6 +94,7 @@ CLIENT_RECORD = 8196            # plaintext per TLS record toward the server (li
 USER_TIMEOUT_MS = 30000
 TERMINATE = b"X\0\0\0\x04"
 THINK = (0.005, 0.05)           # --schedule: seconds after a PING's answer before the next
+GC_EVERY = 60                   # seconds between full garbage collections (see Memory above)
 log = logging.getLogger("pg-tls")
 
 
@@ -430,6 +439,13 @@ async def check(a, ctx, pin, upstreams):
     return ok
 
 
+async def collect_garbage():
+    """Free closed connections (see Memory in the module docstring)."""
+    while True:
+        await asyncio.sleep(GC_EVERY)
+        gc.collect()
+
+
 async def watch_netns():
     """Exit once the network namespace has only loopback left. pg-tls shares vless-relay's
     namespace (compose network_mode service:vless-relay); when vless-relay restarts, Docker
@@ -503,6 +519,7 @@ async def main():
              a.max_opens, a.open_window)                                   # no addresses
     if a.watch_netns:
         asyncio.create_task(watch_netns())
+    collector = asyncio.create_task(collect_garbage())     # noqa: F841 (kept referenced)
     await asyncio.gather(*(s.serve_forever() for s in servers))
 
 

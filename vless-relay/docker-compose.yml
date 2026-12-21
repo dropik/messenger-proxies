@@ -57,7 +57,7 @@ services:
       --db-user ${PG_DB_USER:-app} --db-password-file /pg/db.password --instant-replies --schedule 120-220
     depends_on:
       - vless-relay
-    mem_limit: 60m
+    mem_limit: 128m                   # about 35 MB in use; headroom (see Memory in pg_tls.py)
 
   # Local REALITY "dest". REALITY contacts dest on every connection, so a real
   # third-party site would eventually block the relay's IP.
