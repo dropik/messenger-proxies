@@ -27,7 +27,7 @@ services:
       --tunnel 127.0.0.1:8443 --postgres 127.0.0.1:55432 --tunnel-user ${PG_TUNNEL_USER:-app}
     depends_on:
       - pg-db
-    mem_limit: 60m
+    mem_limit: 128m   # about 55 MB in use with 13 connections; at 60m it kept hitting the limit
 
   # A real PostgreSQL: every client gets its own answers (login prompt, "password
   # authentication failed"). Long random passwords, localhost only. pg-front talks TLS to it,

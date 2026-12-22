@@ -100,7 +100,7 @@ services:
       - ./grafana/provisioning:/etc/grafana/provisioning:ro
     ports:
       - "127.0.0.1:3000:3000"
-    mem_limit: 350m
+    mem_limit: 512m
     networks:
       monitoring:
         ipv4_address: 10.213.0.13

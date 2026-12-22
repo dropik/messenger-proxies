@@ -4,8 +4,8 @@
 Collects, all optional:
   --xray NAME=URL          Xray metrics endpoint (/debug/vars): traffic per inbound/outbound,
                            observatory (path health), Go memory.
-  --container NAME         Docker container: running, start time, OOM-killed, memory and its
-                           limit (cgroup v2: memory.current, memory.max).
+  --container NAME         Docker container: running, start time, OOM-killed, memory (without
+                           file cache, which the kernel can drop) and its limit (cgroup v2).
   --cert NAME=PATH         certificate expiry (PEM, first certificate in the file).
   --log NAME=CONTAINER=RE  cumulative count of container log lines matching RE.
                            Only counts are kept; log lines are never stored.
@@ -107,8 +107,13 @@ def collect_containers(out, names):
         cg = f"/sys/fs/cgroup/system.slice/docker-{cid}.scope"
         try:
             with open(f"{cg}/memory.current") as f:
-                out.add("container_memory_bytes", f.read().strip(),
-                        "Container's memory (cgroup memory.current: its own, file cache, sockets)", name=n)
+                used = int(f.read())
+            with open(f"{cg}/memory.stat") as f:
+                stat = dict(line.split() for line in f)
+            # File cache fills any limit in time and is dropped when needed; shmem (counted in
+            # file) is not, e.g. PostgreSQL's shared buffers.
+            out.add("container_memory_bytes", max(0, used - int(stat["file"]) + int(stat["shmem"])),
+                    "Container's memory without droppable file cache", name=n)
             with open(f"{cg}/memory.max") as f:
                 limit = f.read().strip()
             if limit.isdigit():
