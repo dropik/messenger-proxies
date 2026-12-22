@@ -98,6 +98,8 @@ services:
       # Go does not know the container's limit: with a dashboard refreshing, garbage grew to
       # 478 MB (2026-12-22) with about 100 MB in use. Collect harder from here on.
       - GOMEMLIMIT=300MiB
+      # Data sources we do not use: each runs as its own process (about 53 MB together).
+      - GF_PLUGINS_DISABLE_PLUGINS=elasticsearch,grafana-postgresql-datasource,grafana-pyroscope-datasource,influxdb,jaeger,loki,mssql,mysql,opentsdb,stackdriver,tempo,zipkin
     volumes:
       - grafana-data:/var/lib/grafana
       - ./grafana/provisioning:/etc/grafana/provisioning:ro
