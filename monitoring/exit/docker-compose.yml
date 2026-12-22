@@ -95,6 +95,9 @@ services:
       - GF_ANALYTICS_CHECK_FOR_UPDATES=false
       - GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES=false
       - GF_NEWS_NEWS_FEED_ENABLED=false
+      # Go does not know the container's limit: with a dashboard refreshing, garbage grew to
+      # 478 MB (2026-12-22) with about 100 MB in use. Collect harder from here on.
+      - GOMEMLIMIT=300MiB
     volumes:
       - grafana-data:/var/lib/grafana
       - ./grafana/provisioning:/etc/grafana/provisioning:ro
